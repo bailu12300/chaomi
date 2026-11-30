@@ -104,11 +104,17 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.2.0";
+        public const string LauncherTag = "launcher-v1.3.0";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
         private const long LogLimitBytes = 50L * 1024 * 1024;
+        // 抖音推广: 每次打开启动器自动弹出名片窗, 二维码内嵌在 exe 资源里; 按钮用浏览器打开主页。
+        // 主页直链(含 sec_uid)拿到后替换 DouyinUrl; 现先用抖音号搜索页兜底。
+        private const string DouyinUrl = "https://www.douyin.com/search?keyword=82458558400";
+        private const string DouyinTitle = "关注抖音";
+        private const string DouyinName = "只因zhiyin";
+        private const string DouyinId = "82458558400";
 
         private LauncherConfig cfg;
         private bool dlssCapable;
@@ -122,7 +128,7 @@ namespace ChaomiLauncher
         private bool mobileGpu;
 
         private Button btnCheck, btnPack, btnGamepad;
-        private Label lblVersion, lblPrivacy, lblSys, lblCpuMem, lblReq;
+        private Label lblVersion, lblPrivacy, lblSys, lblCpuMem, lblReq, lblCache;
 
         // 路径控件
         private TextBox txtGameDir, txtVictoryDir, txtDataDir, txtCacheDir;
@@ -142,11 +148,18 @@ namespace ChaomiLauncher
         public MainForm()
         {
             cfg = LauncherConfig.Load(ConfigPath());
+            // 记忆目录无效时, 按包内特征文件自动扫描定位游戏目录; 找不到保留空, 由用户手动浏览
+            if (!Directory.Exists(cfg.GameDir) || !File.Exists(Path.Combine(cfg.GameDir, "game_scarlett_master.exe")))
+            {
+                string found = LocateGameDir();
+                if (found != null) cfg.GameDir = found;
+            }
             DetectHardware();
             BuildUi();
             LoadToUi();
             ApplyLock();
             // 版本检查只在手动点击“检查更新”按钮时触发, 不在启动时自动联网。
+            this.Shown += delegate { ShowPromo(); };
         }
 
         // ---------------------------- 硬件检测 ----------------------------
@@ -311,30 +324,30 @@ namespace ChaomiLauncher
             int y = 12;
             Label lblPath = GroupLabel("路径", y); y += 26;
 
+            RowLabel("游戏目录", 12, y);
             txtGameDir = NewTextBox(150, y, 380);
-            Label l1 = SmallLabel("游戏目录(含 game_scarlett_master.exe)", 12, y - 16);
             Button b1 = BrowseButton(540, y);
             b1.Click += delegate { BrowseGame(); };
             y += 30;
 
+            RowLabel("移植层目录", 12, y);
             txtVictoryDir = NewTextBox(150, y, 380);
-            Label l2 = SmallLabel("移植层目录(含 victory.exe)", 12, y - 16);
             Button b2 = BrowseButton(540, y);
             b2.Click += delegate { BrowseVictory(); };
             y += 30;
 
+            RowLabel("移植层程序", 12, y);
             cboExe = new ComboBox();
             cboExe.DropDownStyle = ComboBoxStyle.DropDownList;
             cboExe.Location = new Point(150, y);
-            cboExe.Width = 200;
+            cboExe.Width = 180;
             this.Controls.Add(cboExe);
-            SmallLabel("移植层程序", 12, y - 16);
-            y += 34;
+            RowLabel("数据目录", 340, y);
+            txtDataDir = NewTextBox(470, y, 160);
+            y += 30;
 
-            txtDataDir = NewTextBox(150, y, 180);
-            SmallLabel("数据目录(留空=移植层\\data)", 12, y - 16);
-            txtCacheDir = NewTextBox(360, y, 180);
-            SmallLabel("预热缓存(留空=游戏同盘\\gta6-victory-cache)", 350, y - 16);
+            RowLabel("预热缓存", 12, y);
+            txtCacheDir = NewTextBox(150, y, 380);
             y += 30;
 
             Label lblHw = GroupLabel("硬件检测", y); y += 26;
@@ -344,16 +357,17 @@ namespace ChaomiLauncher
             lblCpuMem = SmallLabel("", 12, y); lblCpuMem.Width = 400;
             lblVersion = SmallLabel("", 420, y); lblVersion.Width = 290; lblVersion.ForeColor = Color.DimGray;
             y += 22;
-            lblReq = SmallLabel("", 12, y); lblReq.Width = 700;
+            lblReq = SmallLabel("", 12, y); lblReq.Width = 700; y += 22;
+            lblCache = SmallLabel("", 12, y); lblCache.Width = 700;
             y += 26;
 
             Label lblQ = GroupLabel("画质 / 链路", y); y += 26;
 
-            Label labConsole = SmallLabel("主机档位", 12, y + 2); labConsole.Width = 130;
+            RowLabel("主机档位", 12, y);
             chkSeriesS = new CheckBox();
             chkSeriesS.Text = "Series S(内部 1280×720, 8GB 显存推荐)";
             chkSeriesS.Location = new Point(150, y + 2);
-            chkSeriesS.Width = 360;
+            chkSeriesS.Width = 380;
             this.Controls.Add(chkSeriesS);
             y += 30;
 
@@ -377,17 +391,17 @@ namespace ChaomiLauncher
                 });
             y += 30;
 
-            Label labFg = SmallLabel("帧生成", 12, y); labFg.Width = 130;
+            RowLabel("帧生成", 12, y);
             chkFrameGen = new CheckBox();
             chkFrameGen.Text = "启用插帧";
             chkFrameGen.Location = new Point(150, y + 2);
-            chkFrameGen.Width = 120;
+            chkFrameGen.Width = 90;
             chkFrameGen.CheckedChanged += delegate { ApplyLock(); };
             this.Controls.Add(chkFrameGen);
             cboFgType = new ComboBox();
             cboFgType.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboFgType.Location = new Point(280, y);
-            cboFgType.Width = 200;
+            cboFgType.Location = new Point(250, y);
+            cboFgType.Width = 190;
             cboFgType.Items.AddRange(new object[] {
                 new ComboItem("auto", "后端 auto · DLSS 优先, 回落 FSR3"),
                 new ComboItem("dlss", "后端 dlss · 仅 DLSS FG"),
@@ -396,7 +410,7 @@ namespace ChaomiLauncher
             this.Controls.Add(cboFgType);
             cboFgX = new ComboBox();
             cboFgX.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboFgX.Location = new Point(490, y);
+            cboFgX.Location = new Point(450, y);
             cboFgX.Width = 90;
             cboFgX.Items.AddRange(new object[] { "2× 插帧", "3× 插帧" });
             this.Controls.Add(cboFgX);
@@ -413,45 +427,45 @@ namespace ChaomiLauncher
             chkPreload = new CheckBox();
             chkPreload.Text = "启动前预热着色器(--preload; 检测到已有缓存会自动跳过, 首次/更新驱动后建议勾)";
             chkPreload.Location = new Point(150, y);
-            chkPreload.Width = 500;
+            chkPreload.Width = 560;
             this.Controls.Add(chkPreload);
             y += 30;
 
             lblFgNote = SmallLabel("", 12, y); lblFgNote.Width = 700; lblFgNote.ForeColor = Color.DarkRed;
             y += 26;
 
-            // 按钮行
+            // 按钮行: 五个工具按钮等宽等距, 开始游戏靠右突出
             btnPreload = new Button();
             btnPreload.Text = "预热着色器";
             btnPreload.Location = new Point(12, y);
-            btnPreload.Width = 108;
+            btnPreload.Width = 92;
             btnPreload.Click += delegate { RunPreload(); };
             this.Controls.Add(btnPreload);
 
             btnCheck = new Button();
             btnCheck.Text = "检查更新";
-            btnCheck.Location = new Point(126, y);
-            btnCheck.Width = 84;
+            btnCheck.Location = new Point(112, y);
+            btnCheck.Width = 92;
             btnCheck.Click += delegate { CheckUpdate(true); };
             this.Controls.Add(btnCheck);
 
             btnPack = new Button();
             btnPack.Text = "打包日志";
-            btnPack.Location = new Point(216, y);
-            btnPack.Width = 84;
+            btnPack.Location = new Point(212, y);
+            btnPack.Width = 92;
             btnPack.Click += delegate { PackLogs(); };
             this.Controls.Add(btnPack);
 
             btnOpenLogs = new Button();
             btnOpenLogs.Text = "打开日志";
-            btnOpenLogs.Location = new Point(306, y);
-            btnOpenLogs.Width = 96;
+            btnOpenLogs.Location = new Point(312, y);
+            btnOpenLogs.Width = 92;
             btnOpenLogs.Click += delegate { OpenLogs(); };
             this.Controls.Add(btnOpenLogs);
 
             btnGamepad = new Button();
             btnGamepad.Text = "手柄测试";
-            btnGamepad.Location = new Point(408, y);
+            btnGamepad.Location = new Point(412, y);
             btnGamepad.Width = 92;
             btnGamepad.Click += delegate { OpenGamepad(); };
             this.Controls.Add(btnGamepad);
@@ -504,6 +518,18 @@ namespace ChaomiLauncher
             return l;
         }
 
+        // 同行行标签: 固定宽、右对齐、垂直居中, 与右侧控件对齐到同一基线
+        private Label RowLabel(string text, int x, int y)
+        {
+            Label l = new Label();
+            l.Text = text;
+            l.Location = new Point(x, y);
+            l.Width = 128;
+            l.TextAlign = ContentAlignment.MiddleRight;
+            this.Controls.Add(l);
+            return l;
+        }
+
         private TextBox NewTextBox(int x, int y, int w)
         {
             TextBox t = new TextBox();
@@ -518,14 +544,13 @@ namespace ChaomiLauncher
             ComboBox c = new ComboBox();
             c.DropDownStyle = ComboBoxStyle.DropDownList;
             c.Location = new Point(x, y);
-            c.Width = 220;
+            c.Width = 300;
             for (int i = 0; i < values.Length; i++)
             {
                 c.Items.Add(new ComboItem(values[i], disp[i]));
             }
             this.Controls.Add(c);
-            Label lab = SmallLabel(label, 12, y - 16);
-            lab.Width = 130;
+            RowLabel(label, 12, y);
             return c;
         }
 
@@ -598,6 +623,21 @@ namespace ChaomiLauncher
             {
                 lblReq.Text = "运行准入: ✗ " + reqWhy;
                 lblReq.ForeColor = Color.DarkRed;
+            }
+
+            // 版本号常驻显示, 无需点检查更新
+            lblVersion.Text = "版本 " + LauncherTag.Replace("launcher-", "");
+
+            // 打开即自动检测已有着色器预热缓存, 就绪则启动时跳过重复编译
+            if (CacheReady())
+            {
+                lblCache.Text = "着色器缓存: ✓ 已就绪(已预热, 启动时自动跳过重复编译)";
+                lblCache.ForeColor = Color.DarkGreen;
+            }
+            else
+            {
+                lblCache.Text = "着色器缓存: ✗ 未检测到已预热缓存(首次/更新驱动后建议先预热)";
+                lblCache.ForeColor = Color.DarkOrange;
             }
         }
 
@@ -774,9 +814,18 @@ namespace ChaomiLauncher
             return sb.ToString();
         }
 
-        // 预热缓存默认与游戏目录同盘(取游戏目录所在盘根), 避免占系统盘
+        // 预热缓存默认目录: 优先复用本机已有 GTA6 着色器缓存根(E:\gta\shaders), 避免重复编译;
+        // 不存在再落到游戏目录所在盘根的 gta6-victory-cache, 避免占系统盘。
         private string DefaultCacheDir()
         {
+            string legacy = @"E:\gta";
+            try
+            {
+                if (Directory.Exists(legacy)
+                    && File.Exists(Path.Combine(legacy, "shaders", "pipelines", "host-pipelines.bin")))
+                    return legacy;
+            }
+            catch { }
             string root = Path.GetPathRoot(cfg.GameDir);
             if (string.IsNullOrEmpty(root)) root = Path.GetPathRoot(cfg.VictoryDir);
             return Path.Combine(root, "gta6-victory-cache");
@@ -889,6 +938,129 @@ namespace ChaomiLauncher
             {
                 Log("[打包失败] " + ex.Message);
             }
+        }
+
+        // 特征判定: 主程序 game_scarlett_master.exe 在位, 且带主机包特征文件(gameos.xvd / MicrosoftGame.Config)
+        private static bool LooksLikeGameDir(string dir)
+        {
+            try
+            {
+                if (!File.Exists(Path.Combine(dir, "game_scarlett_master.exe"))) return false;
+                return File.Exists(Path.Combine(dir, "gameos.xvd"))
+                    || File.Exists(Path.Combine(dir, "MicrosoftGame.Config"));
+            }
+            catch { return false; }
+        }
+
+        // 在常见盘符与用户下载目录下限定深度扫描, 命中第一个符合特征的目录
+        private string LocateGameDir()
+        {
+            List<string> starts = new List<string>();
+            try
+            {
+                foreach (DriveInfo d in DriveInfo.GetDrives())
+                {
+                    if (d.DriveType == DriveType.Fixed && d.IsReady) starts.Add(d.RootDirectory.FullName);
+                }
+            }
+            catch { }
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (Directory.Exists(profile)) starts.Add(profile);
+
+            string[] subNames = new string[] { "", "Desktop", "Downloads", "Documents", "迅雷下载", "下载", "桌面" };
+            List<string> roots = new List<string>();
+            foreach (string s in starts)
+                foreach (string sn in subNames)
+                {
+                    string p = Path.Combine(s, sn);
+                    if (Directory.Exists(p) && !roots.Contains(p)) roots.Add(p);
+                }
+
+            foreach (string r in roots)
+            {
+                string hit = SearchGameDir(r, 3);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        private string SearchGameDir(string dir, int depth)
+        {
+            if (LooksLikeGameDir(dir)) return dir;
+            if (depth <= 0) return null;
+            string[] subs;
+            try { subs = Directory.GetDirectories(dir); }
+            catch { return null; }
+            foreach (string sub in subs)
+            {
+                string hit = SearchGameDir(sub, depth - 1);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        // 从 exe 嵌入资源读取抖音名片二维码
+        private static Image LoadPromoImage()
+        {
+            try
+            {
+                Stream st = Assembly.GetExecutingAssembly().GetManifestResourceStream("douyin.png");
+                if (st == null) return null;
+                return Image.FromStream(st);
+            }
+            catch { return null; }
+        }
+
+        // 每次打开启动器自动弹出抖音名片: 二维码 + 昵称/抖音号 + 浏览器跳转按钮
+        private void ShowPromo()
+        {
+            if (string.IsNullOrEmpty(DouyinUrl)) return;
+
+            Form dlg = new Form();
+            dlg.Text = DouyinTitle;
+            dlg.Width = 300;
+            dlg.Height = 540;
+            dlg.StartPosition = FormStartPosition.CenterParent;
+            dlg.Font = new Font("Microsoft YaHei", 9F);
+
+            PictureBox pic = new PictureBox();
+            pic.Location = new Point(30, 15);
+            pic.Size = new Size(220, 270);
+            pic.SizeMode = PictureBoxSizeMode.Zoom;
+            Image promo = LoadPromoImage();
+            if (promo != null) pic.Image = promo;
+            dlg.Controls.Add(pic);
+
+            Label lblName = new Label();
+            lblName.Text = DouyinName;
+            lblName.Font = new Font("Microsoft YaHei", 13F, FontStyle.Bold);
+            lblName.TextAlign = ContentAlignment.MiddleCenter;
+            lblName.Location = new Point(20, 295);
+            lblName.Size = new Size(240, 28);
+            dlg.Controls.Add(lblName);
+
+            Label lblId = new Label();
+            lblId.Text = "抖音号: " + DouyinId;
+            lblId.TextAlign = ContentAlignment.MiddleCenter;
+            lblId.Location = new Point(20, 328);
+            lblId.Size = new Size(240, 24);
+            dlg.Controls.Add(lblId);
+
+            Button bOpen = new Button();
+            bOpen.Text = "前往抖音主页";
+            bOpen.Location = new Point(25, 372);
+            bOpen.Size = new Size(120, 32);
+            bOpen.Click += delegate { try { Process.Start(DouyinUrl); } catch { } };
+            dlg.Controls.Add(bOpen);
+
+            Button bClose = new Button();
+            bClose.Text = "关闭";
+            bClose.Location = new Point(155, 372);
+            bClose.Size = new Size(80, 32);
+            bClose.Click += delegate { dlg.Close(); };
+            dlg.Controls.Add(bClose);
+
+            dlg.ShowDialog(this);
         }
 
         private bool ValidatePaths()
@@ -1134,6 +1306,11 @@ namespace ChaomiLauncher
         private readonly Dictionary<ushort, Button> buttons = new Dictionary<ushort, Button>();
         private ProgressBar barLT, barRT;
         private Label valLT, valRT, valLX, valLY, valRX, valRY;
+        // 上一轮状态缓存: 仅在数值变化时刷新控件, 避免每帧全量重绘造成的反馈迟滞
+        private bool prevConn;
+        private ushort prevButtons;
+        private byte prevLT, prevRT;
+        private short prevLX, prevLY, prevRX, prevRY;
 
         public GamepadForm()
         {
@@ -1145,7 +1322,7 @@ namespace ChaomiLauncher
             BuildUi();
 
             timer = new System.Windows.Forms.Timer();
-            timer.Interval = 20;
+            timer.Interval = 10;
             timer.Tick += delegate { Poll(); };
             timer.Start();
 
@@ -1267,30 +1444,54 @@ namespace ChaomiLauncher
         {
             XInput.State st;
             bool ok = XInput.GetState(slot, out st);
-            lblConn.Text = ok ? "手柄 " + (slot + 1) + " 已连接" : "未检测到 XInput 手柄(序号 " + (slot + 1) + ")";
-            lblConn.ForeColor = ok ? Color.DarkGreen : Color.DarkRed;
 
-            foreach (KeyValuePair<ushort, Button> kv in buttons)
+            // 连接状态: 仅在上下线时刷新
+            if (ok != prevConn)
             {
-                bool down = (st.Gamepad.wButtons & kv.Key) != 0;
-                kv.Value.BackColor = down ? Color.LimeGreen : SystemColors.Control;
+                prevConn = ok;
+                lblConn.Text = ok ? "手柄 " + (slot + 1) + " 已连接" : "未检测到 XInput 手柄(序号 " + (slot + 1) + ")";
+                lblConn.ForeColor = ok ? Color.DarkGreen : Color.DarkRed;
             }
 
-            double lt = st.Gamepad.bLeftTrigger / 255.0;
-            double rt = st.Gamepad.bRightTrigger / 255.0;
-            barLT.Value = (int)(lt * 100);
-            barRT.Value = (int)(rt * 100);
-            valLT.Text = (lt * 100).ToString("0") + "%";
-            valRT.Text = (rt * 100).ToString("0") + "%";
+            // 按键: 仅状态翻转的按钮改背景色
+            ushort btns = st.Gamepad.wButtons;
+            foreach (KeyValuePair<ushort, Button> kv in buttons)
+            {
+                bool down = (btns & kv.Key) != 0;
+                bool was = (prevButtons & kv.Key) != 0;
+                if (down != was) kv.Value.BackColor = down ? Color.LimeGreen : SystemColors.Control;
+            }
+            prevButtons = btns;
 
-            double lx = DeadZone(st.Gamepad.sThumbLX / 32768.0);
-            double ly = DeadZone(st.Gamepad.sThumbLY / 32768.0);
-            double rx = DeadZone(st.Gamepad.sThumbRX / 32768.0);
-            double ry = DeadZone(st.Gamepad.sThumbRY / 32768.0);
-            valLX.Text = lx.ToString("0.00");
-            valLY.Text = ly.ToString("0.00");
-            valRX.Text = rx.ToString("0.00");
-            valRY.Text = ry.ToString("0.00");
+            // 扳机: 字节值变化才更新进度条与文字
+            if (st.Gamepad.bLeftTrigger != prevLT)
+            {
+                prevLT = st.Gamepad.bLeftTrigger;
+                double lt = prevLT / 255.0;
+                barLT.Value = (int)(lt * 100);
+                valLT.Text = (lt * 100).ToString("0") + "%";
+            }
+            if (st.Gamepad.bRightTrigger != prevRT)
+            {
+                prevRT = st.Gamepad.bRightTrigger;
+                double rt = prevRT / 255.0;
+                barRT.Value = (int)(rt * 100);
+                valRT.Text = (rt * 100).ToString("0") + "%";
+            }
+
+            // 摇杆: 原始 short 变化才刷新数值
+            if (st.Gamepad.sThumbLX != prevLX || st.Gamepad.sThumbLY != prevLY)
+            {
+                prevLX = st.Gamepad.sThumbLX; prevLY = st.Gamepad.sThumbLY;
+                valLX.Text = DeadZone(prevLX / 32768.0).ToString("0.00");
+                valLY.Text = DeadZone(prevLY / 32768.0).ToString("0.00");
+            }
+            if (st.Gamepad.sThumbRX != prevRX || st.Gamepad.sThumbRY != prevRY)
+            {
+                prevRX = st.Gamepad.sThumbRX; prevRY = st.Gamepad.sThumbRY;
+                valRX.Text = DeadZone(prevRX / 32768.0).ToString("0.00");
+                valRY.Text = DeadZone(prevRY / 32768.0).ToString("0.00");
+            }
         }
 
         private void Vibrate(ushort left, ushort right)

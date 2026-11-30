@@ -24,9 +24,10 @@ $refs = @(
 ) | ForEach-Object { "/reference:$_" }
 
 $src = Join-Path $root 'Program.cs'
+$res = Join-Path $root 'douyin.png'
 
 & $csc /nologo /target:winexe /utf8output /codepage:65001 `
-    /out:"$out" $refs "$src"
+    /out:"$out" $refs "/resource:$res" "$src"
 
 if ($LASTEXITCODE -ne 0) { throw "Build failed, exit=$LASTEXITCODE" }
 Write-Output ("Built: " + $out)
