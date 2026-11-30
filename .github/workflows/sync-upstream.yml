@@ -1,0 +1,72 @@
+# 定时镜像上游 VIctory-NVIDIA 的移植层 Release 到本仓库。
+# 只同步上游正式 Release 构建的 victory.exe; 上游 main 源码快照不编译、不入库。
+# 调度: 每天 2 次(UTC 05:05 / 17:05, 北京 13:05 / 01:05); 也支持网页手动触发。
+# 本仓库只保留最新 KEEP 个 upstream-* 移植层 Release, 更早的自动清理。
+
+name: sync-upstream-victory
+
+on:
+  schedule:
+    - cron: "5 5,17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPO: trustno1-coder/VIctory-NVIDIA
+  OWN_REPO: bailu12300/chaomi
+  KEEP: "10"
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout own repo
+        uses: actions/checkout@v4
+
+      - name: Mirror upstream releases into own repo
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          mapfile -t UP_TAGS < <(gh api "repos/${UPSTREAM_REPO}/releases?per_page=100" --jq '.[].tag_name')
+          echo "upstream releases fetched: ${#UP_TAGS[@]}"
+
+          mkdir -p /tmp/mirror
+          for TAG in "${UP_TAGS[@]}"; do
+            REL="upstream-${TAG}"
+            if gh release view "$REL" -R "${OWN_REPO}" >/dev/null 2>&1; then
+              echo "skip $REL (already mirrored)"
+              continue
+            fi
+            echo "mirror ${TAG} -> ${REL}"
+            rm -f /tmp/mirror/victory.exe
+            gh release download "$TAG" -R "${UPSTREAM_REPO}" -p victory.exe -D /tmp/mirror
+            gh release create "$REL" /tmp/mirror/victory.exe \
+              -R "${OWN_REPO}" \
+              --title "移植层 ${TAG}" \
+              --notes "镜像自 ${UPSTREAM_REPO} ${TAG} 的 victory.exe, 供启动器下载。"
+          done
+
+      - name: Prune old upstream releases, keep latest 10
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          # releases API 默认按创建时间倒序; 只挑 upstream-* 前缀
+          mapfile -t RELS < <(gh api "repos/${OWN_REPO}/releases?per_page=100" \
+            --jq '.[] | select(.tag_name|startswith("upstream-")) | .tag_name')
+
+          KEEP=${KEEP:-10}
+          if [ "${#RELS[@]}" -gt "$KEEP" ]; then
+            mapfile -t OLD < <(printf '%s\n' "${RELS[@]}" | tail -n +$((KEEP+1)))
+            for REL in "${OLD[@]}"; do
+              echo "prune old release ${REL}"
+              gh release delete "$REL" -R "${OWN_REPO}" --yes
+            done
+          else
+            echo "upstream releases kept: ${#RELS[@]} (within ${KEEP})"
+          fi
