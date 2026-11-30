@@ -18,7 +18,9 @@ $out    = Join-Path $outDir 'ChaomiLauncher.exe'
 $refs = @(
     'System.Windows.Forms.dll',
     'System.Drawing.dll',
-    'System.Management.dll'
+    'System.Management.dll',
+    'System.IO.Compression.dll',
+    'System.IO.Compression.FileSystem.dll'
 ) | ForEach-Object { "/reference:$_" }
 
 $src = Join-Path $root 'Program.cs'

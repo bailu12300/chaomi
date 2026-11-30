@@ -348,6 +348,7 @@ $DataRoot = 'D:\victory-data'            # 缓存与存档
 - 显卡自动识别：**RTX 40 / 50 / 60 系及更新开放 DLSS**，其余自动降级 FSR3
 - 分辨率 / 超分档 / 插帧后端与倍数（上限 3×）/ 纹理 70%·80% / 预热勾选 + 独立预热按钮
 - 配置记忆、HAGS 检测、手动版本检查（直连 GitHub Release API，无自建服务器）
+- 预热缓存默认与游戏同盘；日志本地 50MB 回收滚动；**不自动上传任何本机数据**，反馈时手动打包日志 zip 自行提交
 - 内置全套 8GB 低配准入与 CPU 合并开关
 
 详见 [launcher/README.md](launcher/README.md)；编译好的 exe 在 [Release 页面](https://github.com/bailu12300/chaomi/releases) 下载。
