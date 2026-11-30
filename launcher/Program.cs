@@ -45,6 +45,7 @@ namespace ChaomiLauncher
         public bool Preload = false;
         public int Fps = 30;
         public string UpstreamTag = "";
+        public int UpstreamRank = 0;
 
         public static LauncherConfig Load(string path)
         {
@@ -75,6 +76,7 @@ namespace ChaomiLauncher
                     case "Preload": c.Preload = (v == "1"); break;
                     case "Fps": c.Fps = int.Parse(v); break;
                     case "UpstreamTag": c.UpstreamTag = v; break;
+                    case "UpstreamRank": int.TryParse(v, out c.UpstreamRank); break;
                 }
             }
             return c;
@@ -99,6 +101,7 @@ namespace ChaomiLauncher
             sb.AppendLine("Preload=" + (Preload ? "1" : "0"));
             sb.AppendLine("Fps=" + Fps);
             sb.AppendLine("UpstreamTag=" + UpstreamTag);
+            sb.AppendLine("UpstreamRank=" + UpstreamRank);
             File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
         }
     }
@@ -107,7 +110,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.5.2";
+        public const string LauncherTag = "launcher-v1.5.3";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -137,6 +140,7 @@ namespace ChaomiLauncher
         // 路径控件
         private TextBox txtGameDir, txtVictoryDir, txtDataDir, txtCacheDir;
         private ComboBox cboExe;
+        private Label lblExeVer;
         // 画质控件
         private CheckBox chkSeriesS, chkFrameGen, chkPreload;
         private ComboBox cboRes, cboDlss, cboFgType, cboFgX, cboTexture, cboFps;
@@ -354,9 +358,15 @@ namespace ChaomiLauncher
             cboExe = new ComboBox();
             cboExe.DropDownStyle = ComboBoxStyle.DropDownList;
             cboExe.Location = new Point(150, y);
-            cboExe.Width = 180;
+            cboExe.Width = 150;
+            cboExe.SelectedIndexChanged += delegate { RefreshExeVer(); };
             this.Controls.Add(cboExe);
-            RowLabel("数据目录", 340, y);
+            lblExeVer = new Label();
+            lblExeVer.Location = new Point(306, y + 3);
+            lblExeVer.Width = 160;
+            lblExeVer.ForeColor = Color.DimGray;
+            this.Controls.Add(lblExeVer);
+            RowLabel("数据目录", 410, y);
             txtDataDir = NewTextBox(470, y, 160);
             y += 30;
 
@@ -630,6 +640,7 @@ namespace ChaomiLauncher
             txtCacheDir.Text = cfg.CacheDir;
             RefreshExeList();
             cboExe.Text = cfg.VictoryExe;
+            RefreshExeVer();
             chkSeriesS.Checked = cfg.SeriesS;
             SelectCombo(cboRes, cfg.Res);
             SelectCombo(cboDlss, cfg.Dlss);
@@ -705,6 +716,31 @@ namespace ChaomiLauncher
                 {
                     cboExe.Items.Add(Path.GetFileName(f));
                 }
+            }
+        }
+
+        // 移植层程序旁的版本备注: 远端镜像包显示 #序号 + 版本号; 本地实验品单独标注
+        private void RefreshExeVer()
+        {
+            string exe = cboExe.Text.Trim();
+            bool localLab = exe.Length > 0 && !exe.Equals("victory.exe", StringComparison.OrdinalIgnoreCase);
+            if (localLab)
+            {
+                lblExeVer.Text = "本地实验品 · 未走镜像";
+                lblExeVer.ForeColor = Color.Orange;
+                return;
+            }
+            if (!string.IsNullOrEmpty(cfg.UpstreamTag))
+            {
+                string up = cfg.UpstreamTag.StartsWith("upstream-") ? cfg.UpstreamTag.Substring("upstream-".Length) : cfg.UpstreamTag;
+                string rank = cfg.UpstreamRank > 0 ? "#" + cfg.UpstreamRank + " " : "";
+                lblExeVer.Text = rank + up;
+                lblExeVer.ForeColor = Color.DarkGreen;
+            }
+            else
+            {
+                lblExeVer.Text = "官方包 · 版本未记录";
+                lblExeVer.ForeColor = Color.DimGray;
             }
         }
 
@@ -1688,6 +1724,7 @@ namespace ChaomiLauncher
                         string target = Path.Combine(dir, cfg.VictoryExe);
                         File.Copy(local, target, true);
                         cfg.UpstreamTag = r.Tag;
+                        cfg.UpstreamRank = r.Rank;
                         cfg.Save(configPath);
                         PruneLocalVersions(versionsDir);
                     }
