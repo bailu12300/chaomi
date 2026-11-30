@@ -31,11 +31,23 @@ jobs:
         run: |
           set -euo pipefail
 
+          # 上游 releases API 按发布时间倒序(最新在前); 只取前 KEEP 个作为白名单
           mapfile -t UP_TAGS < <(gh api "repos/${UPSTREAM_REPO}/releases?per_page=100" --jq '.[].tag_name')
           echo "upstream releases fetched: ${#UP_TAGS[@]}"
 
-          mkdir -p /tmp/mirror
+          KEEP=${KEEP:-10}
+          : > /tmp/keep_tags.txt
+          n=0
           for TAG in "${UP_TAGS[@]}"; do
+            echo "$TAG" >> /tmp/keep_tags.txt
+            n=$((n+1))
+            [ "$n" -ge "$KEEP" ] && break
+          done
+          echo "keep whitelist: $(tr '\n' ' ' < /tmp/keep_tags.txt)"
+
+          mkdir -p /tmp/mirror
+          while read -r TAG; do
+            [ -z "$TAG" ] && continue
             REL="upstream-${TAG}"
             if gh release view "$REL" -R "${OWN_REPO}" >/dev/null 2>&1; then
               echo "skip $REL (already mirrored)"
@@ -48,25 +60,26 @@ jobs:
               -R "${OWN_REPO}" \
               --title "移植层 ${TAG}" \
               --notes "镜像自 ${UPSTREAM_REPO} ${TAG} 的 victory.exe, 供启动器下载。"
-          done
+          done < /tmp/keep_tags.txt
 
-      - name: Prune old upstream releases, keep latest 10
+      - name: Prune old upstream releases outside whitelist
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
-          # releases API 默认按创建时间倒序; 只挑 upstream-* 前缀
+          # 删除不在最新 KEEP 白名单内的旧 upstream-* Release; 白名单按 tag 精确匹配, 不依赖仓库时间排序
           mapfile -t RELS < <(gh api "repos/${OWN_REPO}/releases?per_page=100" \
             --jq '.[] | select(.tag_name|startswith("upstream-")) | .tag_name')
 
-          KEEP=${KEEP:-10}
-          if [ "${#RELS[@]}" -gt "$KEEP" ]; then
-            mapfile -t OLD < <(printf '%s\n' "${RELS[@]}" | tail -n +$((KEEP+1)))
-            for REL in "${OLD[@]}"; do
-              echo "prune old release ${REL}"
-              gh release delete "$REL" -R "${OWN_REPO}" --yes
-            done
-          else
-            echo "upstream releases kept: ${#RELS[@]} (within ${KEEP})"
-          fi
+          kept=0
+          for REL in "${RELS[@]}"; do
+            TAG="${REL#upstream-}"
+            if grep -qx "$TAG" /tmp/keep_tags.txt; then
+              kept=$((kept+1))
+              continue
+            fi
+            echo "prune old release ${REL}"
+            gh release delete "$REL" -R "${OWN_REPO}" --yes
+          done
+          echo "upstream releases kept: ${kept}"
