@@ -48,6 +48,13 @@ namespace ChaomiLauncher
         public string UpstreamTag = "";
         public int UpstreamRank = 0;
 
+        // 纹理显存占比白名单: 50/55/60/70/80。移植层按百分比接受预算, 读入非法/越界值时回退到最稳的 60。
+        public static int NormalizeTextureRoom(int v)
+        {
+            if (v == 50 || v == 55 || v == 60 || v == 70 || v == 80) return v;
+            return 60;
+        }
+
         public static LauncherConfig Load(string path)
         {
             LauncherConfig c = new LauncherConfig();
@@ -73,7 +80,7 @@ namespace ChaomiLauncher
                     case "FrameGen": c.FrameGen = (v == "1"); break;
                     case "FgType": c.FgType = v; break;
                     case "FgX": c.FgX = int.Parse(v); break;
-                    case "TextureRoom": c.TextureRoom = int.Parse(v); break;
+                    case "TextureRoom": { int tr; int.TryParse(v, out tr); c.TextureRoom = NormalizeTextureRoom(tr); break; }
                     case "Preload": c.Preload = (v == "1"); break;
                     case "Fps": c.Fps = int.Parse(v); break;
                     case "Preset": c.Preset = v; break;
@@ -113,7 +120,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.6.1";
+        public const string LauncherTag = "launcher-v1.6.2";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -581,8 +588,8 @@ namespace ChaomiLauncher
             this.Controls.Add(cboFgX);
             y += 30;
 
-            cboTexture = AddCombo("纹理显存占比", 150, y, new string[] { "60", "70", "80" },
-                new string[] { "60% · 8GB 卡默认(最稳)", "70% · 稳妥(留显存给插帧)", "80% · 纹理更饱满" });
+            cboTexture = AddCombo("纹理显存占比", 150, y, new string[] { "50", "55", "60", "70", "80" },
+                new string[] { "50% · 极限省显存(黑模/贴图滞后增多, 慎选)", "55% · 折中(比60再省一点显存)", "60% · 8GB 卡默认(最稳)", "70% · 稳妥(留显存给插帧)", "80% · 纹理更饱满" });
             y += 30;
 
             cboFps = AddCombo("渲染帧上限", 150, y, new string[] { "20", "25", "30", "60", "1000" },
@@ -939,7 +946,7 @@ namespace ChaomiLauncher
             cfg.FrameGen = chkFrameGen.Checked;
             cfg.FgType = ComboValue(cboFgType);
             cfg.FgX = cboFgX.SelectedIndex == 1 ? 3 : 2;
-            int tr; int.TryParse(ComboValue(cboTexture), out tr); cfg.TextureRoom = (tr == 70 || tr == 80) ? tr : 60;
+            int tr; int.TryParse(ComboValue(cboTexture), out tr); cfg.TextureRoom = LauncherConfig.NormalizeTextureRoom(tr);
             int fps; int.TryParse(ComboValue(cboFps), out fps); cfg.Fps = fps == 20 || fps == 25 || fps == 30 || fps == 60 || fps == 1000 ? fps : 30;
             cfg.Preload = chkPreload.Checked;
             try { cfg.Save(ConfigPath()); } catch { }
