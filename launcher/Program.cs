@@ -36,14 +36,15 @@ namespace ChaomiLauncher
         public string DataDir = "";
         public string CacheDir = "";
         public bool SeriesS = true;
-        public string Res = "1080to1440";
+        public string Res = "720";
         public string Dlss = "performance";
-        public bool FrameGen = true;
+        public bool FrameGen = false;
         public string FgType = "auto";
         public int FgX = 2;
         public int TextureRoom = 60;
         public bool Preload = false;
-        public int Fps = 30;
+        public int Fps = 25;
+        public string Preset = "auto";
         public string UpstreamTag = "";
         public int UpstreamRank = 0;
 
@@ -75,6 +76,7 @@ namespace ChaomiLauncher
                     case "TextureRoom": c.TextureRoom = int.Parse(v); break;
                     case "Preload": c.Preload = (v == "1"); break;
                     case "Fps": c.Fps = int.Parse(v); break;
+                    case "Preset": c.Preset = v; break;
                     case "UpstreamTag": c.UpstreamTag = v; break;
                     case "UpstreamRank": int.TryParse(v, out c.UpstreamRank); break;
                 }
@@ -100,6 +102,7 @@ namespace ChaomiLauncher
             sb.AppendLine("TextureRoom=" + TextureRoom);
             sb.AppendLine("Preload=" + (Preload ? "1" : "0"));
             sb.AppendLine("Fps=" + Fps);
+            sb.AppendLine("Preset=" + Preset);
             sb.AppendLine("UpstreamTag=" + UpstreamTag);
             sb.AppendLine("UpstreamRank=" + UpstreamRank);
             File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
@@ -143,7 +146,8 @@ namespace ChaomiLauncher
         private Label lblExeVer;
         // 画质控件
         private CheckBox chkSeriesS, chkFrameGen, chkPreload;
-        private ComboBox cboRes, cboDlss, cboFgType, cboFgX, cboTexture, cboFps;
+        private ComboBox cboRes, cboDlss, cboFgType, cboFgX, cboTexture, cboFps, cboPreset;
+        private bool uiLoading;
         private Label lblGpu, lblHags, lblFgNote;
         private TextBox txtLog;
         private Button btnLaunch, btnPreload, btnOpenLogs;
@@ -156,6 +160,7 @@ namespace ChaomiLauncher
         public MainForm()
         {
             this.Icon = LoadAppIcon();
+            bool firstRun = !File.Exists(ConfigPath());
             cfg = LauncherConfig.Load(ConfigPath());
             // 记忆目录无效时, 按包内特征文件自动扫描定位游戏目录; 找不到保留空, 由用户手动浏览
             if (!Directory.Exists(cfg.GameDir) || !File.Exists(Path.Combine(cfg.GameDir, "game_scarlett_master.exe")))
@@ -164,6 +169,17 @@ namespace ChaomiLauncher
                 if (found != null) cfg.GameDir = found;
             }
             DetectHardware();
+            // 首次启动(无本地配置)按检测到的显存档位下发默认画质; 已有配置尊重用户手选, 不覆盖
+            if (firstRun) ApplyTierDefaults();
+
+            // 软件层面准入拦截: AMD / 移动版 / 显存不足 / 内存不足 一律不进主界面, 弹窗 10 秒后自动退出
+            string rejectWhy;
+            if (!CheckRequirements(out rejectWhy))
+            {
+                ShowRejectExit(rejectWhy);
+                return;
+            }
+
             BuildUi();
             LoadToUi();
             ApplyLock();
@@ -298,11 +314,76 @@ namespace ChaomiLauncher
             return Regex.IsMatch(name, @"Laptop|Mobile|Notebook|MAX-?Q|移动|笔记本", RegexOptions.IgnoreCase);
         }
 
+        // AMD / Radeon / ATI 显卡: 本移植层不开放, 不论显存大小一律拒绝
+        private static bool IsAmdCard(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            if (name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            return Regex.IsMatch(name, @"AMD|Radeon|ATI|Instinct|Ryzen\s?7\s?3|Ryzen\s?9\s?7", RegexOptions.IgnoreCase);
+        }
+
+        // 按显存(MiB)划分默认画质档位: base ≤8G / mid >12G 且 <16G / max ≥16G
+        private string DetectTier()
+        {
+            if (vramMiB >= 16384) return "max";
+            if (vramMiB > 12288) return "mid";
+            return "base";
+        }
+
+        // 首次启动按档位下发默认画质; 已有本地配置时不调用, 保留用户手选
+        private void ApplyTierDefaults()
+        {
+            ApplyTierToConfig(DetectTier());
+        }
+
+        // 把指定档位(base/mid/max)的整套默认参数写入 cfg; 手动预设选择时也走这里
+        private void ApplyTierToConfig(string tier)
+        {
+            switch (tier)
+            {
+                case "mid": // >12G 且 <16G: 纹理 80, quality 超分, 2× 插帧, 30 帧
+                    cfg.SeriesS = false;
+                    cfg.Res = "1080to1440";
+                    cfg.Dlss = "quality";
+                    cfg.FrameGen = true;
+                    cfg.FgType = "auto";
+                    cfg.FgX = 2;
+                    cfg.TextureRoom = 80;
+                    cfg.Fps = 30;
+                    break;
+                case "max": // ≥16G: 稳妥拉满, 1440p / quality / 3× 插帧 / 60 帧 / 纹理 80
+                    cfg.SeriesS = false;
+                    cfg.Res = "1440";
+                    cfg.Dlss = "quality";
+                    cfg.FrameGen = true;
+                    cfg.FgType = "auto";
+                    cfg.FgX = 3;
+                    cfg.TextureRoom = 80;
+                    cfg.Fps = 60;
+                    break;
+                default: // 8G 基础档: 720p / performance / 关插帧 / 纹理 60 / 25 帧
+                    cfg.SeriesS = true;
+                    cfg.Res = "720";
+                    cfg.Dlss = "performance";
+                    cfg.FrameGen = false;
+                    cfg.FgType = "auto";
+                    cfg.FgX = 2;
+                    cfg.TextureRoom = 60;
+                    cfg.Fps = 25;
+                    break;
+            }
+        }
+
         // 运行准入: 仅台式机、显存 8GB 档及以上、物理内存 32GB 档及以上放行。
         // 阈值留余量适配系统可用容量(标称 32G 显示约 31.8G, 标称 8G 显示约 8151MiB)。
         private bool CheckRequirements(out string reason)
         {
             reason = "";
+            if (IsAmdCard(gpuName))
+            {
+                reason = "检测到 AMD 显卡(" + gpuName + ")。本移植层仅支持 NVIDIA RTX 40 系及更新台式机显卡, AMD 不论显存大小均不开放, 已拒绝运行。";
+                return false;
+            }
             if (mobileGpu)
             {
                 reason = "检测到笔记本 / 移动版显卡(" + gpuName + ")。本移植层仅支持台式机显卡, 已拒绝启动。";
@@ -319,6 +400,55 @@ namespace ChaomiLauncher
                 return false;
             }
             return true;
+        }
+
+        // 准入拒绝: 弹倒计时窗, 10 秒后自动关闭并退出程序
+        private void ShowRejectExit(string reason)
+        {
+            using (RejectDialog dlg = new RejectDialog(reason))
+            {
+                dlg.ShowDialog();
+            }
+            Application.Exit();
+        }
+
+        // 10 秒倒计时拒绝窗: 到点自动关闭, 由调用方退出程序
+        private class RejectDialog : Form
+        {
+            private int left = 10;
+            public RejectDialog(string reason)
+            {
+                this.Text = "不满足运行条件";
+                this.Width = 480;
+                this.Height = 230;
+                this.StartPosition = FormStartPosition.CenterScreen;
+                this.FormBorderStyle = FormBorderStyle.FixedDialog;
+                this.MaximizeBox = false;
+                this.MinimizeBox = false;
+                this.Font = new Font("Microsoft YaHei", 9F);
+
+                Label lblMsg = new Label();
+                lblMsg.Left = 22; lblMsg.Top = 22; lblMsg.Width = 420; lblMsg.Height = 90;
+                lblMsg.ForeColor = Color.DarkRed;
+                lblMsg.Text = reason;
+                this.Controls.Add(lblMsg);
+
+                Label lblCount = new Label();
+                lblCount.Left = 22; lblCount.Top = 130; lblCount.Width = 420;
+                lblCount.Font = new Font("Microsoft YaHei", 10F, FontStyle.Bold);
+                this.Controls.Add(lblCount);
+
+                System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+                timer.Interval = 1000;
+                timer.Tick += delegate
+                {
+                    left--;
+                    if (left <= 0) { timer.Stop(); this.Close(); return; }
+                    lblCount.Text = left + " 秒后自动关闭...";
+                };
+                lblCount.Text = left + " 秒后自动关闭...";
+                timer.Start();
+            }
         }
 
         // ---------------------------- UI 搭建 ----------------------------
@@ -388,6 +518,16 @@ namespace ChaomiLauncher
 
             Label lblQ = GroupLabel("画质 / 链路", y); y += 26;
 
+            cboPreset = AddCombo("画质预设", 150, y, new string[] { "auto", "base", "mid", "max" },
+                new string[] {
+                    "自动检测 · 按显卡显存推荐",
+                    "基础档 · 8GB(720p/performance/关插帧/25帧)",
+                    "中档 · 12~16GB(1080→1440/quality/2×插帧/30帧)",
+                    "满档 · 16GB+(1440p/quality/3×插帧/60帧)"
+                });
+            cboPreset.SelectedIndexChanged += PresetChanged;
+            y += 30;
+
             RowLabel("主机档位", 12, y);
             chkSeriesS = new CheckBox();
             chkSeriesS.Text = "Series S(内部 1280×720, 8GB 显存推荐)";
@@ -445,8 +585,8 @@ namespace ChaomiLauncher
                 new string[] { "60% · 8GB 卡默认(最稳)", "70% · 稳妥(留显存给插帧)", "80% · 纹理更饱满" });
             y += 30;
 
-            cboFps = AddCombo("渲染帧上限", 150, y, new string[] { "30", "60", "1000" },
-                new string[] { "30 fps · 省电稳定", "60 fps · 更流畅", "1000 · 不限速" });
+            cboFps = AddCombo("渲染帧上限", 150, y, new string[] { "20", "25", "30", "60", "1000" },
+                new string[] { "20 fps · 低配稳帧", "25 fps · 20~30 间平滑档", "30 fps · 省电稳定", "60 fps · 更流畅", "1000 · 不限速" });
             y += 30;
 
             chkPreload = new CheckBox();
@@ -635,6 +775,7 @@ namespace ChaomiLauncher
 
         private void LoadToUi()
         {
+            uiLoading = true;
             txtGameDir.Text = cfg.GameDir;
             txtVictoryDir.Text = cfg.VictoryDir;
             txtDataDir.Text = cfg.DataDir;
@@ -642,6 +783,9 @@ namespace ChaomiLauncher
             RefreshExeList();
             cboExe.Text = cfg.VictoryExe;
             RefreshExeVer();
+            // 手动预设(base/mid/max)在回显前先把整套参数套到 cfg; auto 沿用已加载值(首次已按检测套好)
+            if (cfg.Preset != "auto") ApplyTierToConfig(cfg.Preset);
+            SelectCombo(cboPreset, cfg.Preset);
             chkSeriesS.Checked = cfg.SeriesS;
             SelectCombo(cboRes, cfg.Res);
             SelectCombo(cboDlss, cfg.Dlss);
@@ -651,6 +795,7 @@ namespace ChaomiLauncher
             SelectCombo(cboTexture, cfg.TextureRoom.ToString());
             SelectCombo(cboFps, cfg.Fps.ToString());
             chkPreload.Checked = cfg.Preload;
+            uiLoading = false;
 
             string vram = vramMiB > 0 ? "  显存 " + vramMiB + " MiB" : "";
             lblGpu.Text = "显卡: " + gpuName + vram + "    DLSS: " + (dlssCapable ? "支持(RTX 40 系及更新)" : "不支持(将自动降级 FSR3)");
@@ -661,7 +806,7 @@ namespace ChaomiLauncher
             string reqWhy;
             if (CheckRequirements(out reqWhy))
             {
-                lblReq.Text = "运行准入: ✓ 满足(台式机 / 8GB 以上显存 / 32GB 以上内存)";
+                lblReq.Text = "运行准入: ✓ 满足(NVIDIA 台式机 / 8GB 以上显存 / 32GB 以上内存)";
                 lblReq.ForeColor = Color.DarkGreen;
             }
             else
@@ -685,6 +830,24 @@ namespace ChaomiLauncher
                 lblCache.Text = "着色器缓存: ✗ 未就绪 · 目录 " + cacheDirInfo + "(首次/更新驱动后建议先预热)";
                 lblCache.ForeColor = Color.DarkOrange;
             }
+        }
+
+        // 手动切换画质预设: 自动检测走当前硬件档位, 其余按所选档位整套套用
+        private void PresetChanged(object sender, EventArgs e)
+        {
+            if (uiLoading) return;
+            string p = ComboValue(cboPreset);
+            cfg.Preset = p;
+            ApplyTierToConfig(p == "auto" ? DetectTier() : p);
+            chkSeriesS.Checked = cfg.SeriesS;
+            SelectCombo(cboRes, cfg.Res);
+            SelectCombo(cboDlss, cfg.Dlss);
+            chkFrameGen.Checked = cfg.FrameGen;
+            SelectCombo(cboFgType, cfg.FgType);
+            cboFgX.SelectedIndex = cfg.FgX == 3 ? 1 : 0;
+            SelectCombo(cboTexture, cfg.TextureRoom.ToString());
+            SelectCombo(cboFps, cfg.Fps.ToString());
+            ApplyLock();
         }
 
         private void ApplyLock()
@@ -777,7 +940,7 @@ namespace ChaomiLauncher
             cfg.FgType = ComboValue(cboFgType);
             cfg.FgX = cboFgX.SelectedIndex == 1 ? 3 : 2;
             int tr; int.TryParse(ComboValue(cboTexture), out tr); cfg.TextureRoom = (tr == 70 || tr == 80) ? tr : 60;
-            int fps; int.TryParse(ComboValue(cboFps), out fps); cfg.Fps = fps == 60 || fps == 1000 ? fps : 30;
+            int fps; int.TryParse(ComboValue(cboFps), out fps); cfg.Fps = fps == 20 || fps == 25 || fps == 30 || fps == 60 || fps == 1000 ? fps : 30;
             cfg.Preload = chkPreload.Checked;
             try { cfg.Save(ConfigPath()); } catch { }
         }
@@ -797,21 +960,23 @@ namespace ChaomiLauncher
             s["VICTORY_TEXTURE_ROOM_PERCENT"] = cfg.TextureRoom.ToString();
             // arena 拷贝允许留在显存的上限: 上游默认 4096, 8G 卡折中 2048, 余量给系统内存
             s["VICTORY_MEMORY_CARD_MB"] = "2048";
-            // 标题 buffer 拷贝留在显存的上限: 上游 <=12G 预算默认 512, 折中 1024
-            s["VICTORY_CARD_BUFFERS_MB"] = "1024";
+            // 标题 buffer 拷贝留在显存的上限: 上游 <=12G 预算默认 512; 8G 显存紧张时回到默认值, 压 buffer 镜像占用
+            s["VICTORY_CARD_BUFFERS_MB"] = "512";
             s["VICTORY_LEVELS_ON_DEMAND"] = "0";
             // 渲染目标预留: 上游 8GB 卡默认 2560MB, 压到 1536 会在首帧挤爆纹理队列(日志 no room)
             s["VICTORY_CARD_ROOM_FOR_TARGETS_MB"] = "2560";
             s["VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS"] = "8000";
             s["VICTORY_THIN"] = frameGen ? "1" : "0";
-            // 提交合并: 上游基线 8(合并相邻提交, 降低 CPU 提交瓶颈), 不再关成 1
-            s["VICTORY_JOIN_PARTS"] = "8";
-            s["VICTORY_TEXTURE_SOFT_MB"] = "3000";
+            // 提交合并: 上游基线 8; 试 16 加大相邻提交合批以降 draw call 数, 若花屏/黑块增多回退 8
+            s["VICTORY_JOIN_PARTS"] = "16";
+            // 纹理驻留软上限: 3000 收至 2048, 降显存/物理内存占用; 偶发纹理滞后可接受, 黑块增多再回 3000
+            s["VICTORY_TEXTURE_SOFT_MB"] = "2048";
             s["VICTORY_COMPILE_MEMORY"] = "0";
             s["VICTORY_SLOT_EVICT"] = "1";
             s["VICTORY_SAMPLED_MARKS"] = "1";
             s["VICTORY_BUDGET_PACK"] = "1";
-            s["VICTORY_SAMPLED_EVICT"] = "0";
+            // 允许逐出已采样纹理: 缓解显存周转不开导致的同槽位反复重传抖动(日志 picked changed after upload)
+            s["VICTORY_SAMPLED_EVICT"] = "1";
             s["VICTORY_GPU_DETILE"] = "1";
             s["VICTORY_INDIRECT_MERGE"] = "1";
             s["VICTORY_EFFICIENCY_MODE"] = "1";
