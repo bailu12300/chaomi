@@ -7,3 +7,7 @@ launcher/config.ini
 
 # 测试截图
 launcher/bin/shot*.png
+
+# 运行时生成的自更新临时文件
+launcher/update.cmd
+launcher/*.new.exe

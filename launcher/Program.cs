@@ -104,7 +104,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.3.0";
+        public const string LauncherTag = "launcher-v1.4.0";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -1200,12 +1200,14 @@ namespace ChaomiLauncher
 
         // 版本检查: 直连 GitHub 公开 Release API, 不依赖自建服务器; 网络失败静默跳过。
         // 只认 launcher-v 前缀的 tag, 避免把仓库里其他旧 Release 误判为启动器更新。
+        // 发现新版后内置下载: 先落到同目录 ChaomiLauncher.new.exe, 退出后由 update.cmd 覆盖当前 exe 并重启。
         private void CheckUpdate(bool manual)
         {
             lblVersion.Text = "检查更新中…";
             Thread t = new Thread(delegate()
             {
                 string latest = null;
+                string assetUrl = null;
                 try
                 {
                     HttpWebRequest req = (HttpWebRequest)WebRequest.Create(RepoLatestApi);
@@ -1219,6 +1221,8 @@ namespace ChaomiLauncher
                     resp.Close();
                     Match m = Regex.Match(body, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
                     if (m.Success) latest = m.Groups[1].Value;
+                    Match a = Regex.Match(body, "\"browser_download_url\"\\s*:\\s*\"([^\"]+ChaomiLauncher\\.exe)\"");
+                    if (a.Success) assetUrl = a.Groups[1].Value;
                 }
                 catch
                 {
@@ -1238,19 +1242,87 @@ namespace ChaomiLauncher
                     {
                         lblVersion.Text = "版本 " + LauncherTag + " · 已是最新";
                         if (manual) Log("[检查更新] 当前已是最新。");
+                        return;
                     }
-                    else
+
+                    // 有新版: 兜底拼下载直链, 后台下载到 .new.exe
+                    if (string.IsNullOrEmpty(assetUrl))
+                        assetUrl = "https://github.com/bailu12300/chaomi/releases/download/" + latest + "/ChaomiLauncher.exe";
+                    string url = assetUrl;
+                    lblVersion.Text = "发现新版 " + latest + " · 下载中…";
+                    Log("[检查更新] 发现新版 " + latest + ", 开始下载更新包…");
+
+                    Thread dl = new Thread(delegate()
                     {
-                        lblVersion.Text = "有新版: " + latest;
-                        Log("[检查更新] 发现最新发布 " + latest + ", 下载: " + RepoReleasePage);
-                        MessageBox.Show("发现启动器新版本: " + latest + Environment.NewLine +
-                            "请到 Release 页面下载更新:" + Environment.NewLine + RepoReleasePage,
-                            "检查更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    }
+                        string dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                        string neu = Path.Combine(dir, "ChaomiLauncher.new.exe");
+                        bool ok = DownloadFile(url, neu);
+                        this.Invoke((MethodInvoker)delegate()
+                        {
+                            if (ok)
+                            {
+                                WriteUpdateScript(dir);
+                                Log("[更新] 新版已下载, 即将退出并自动替换重启。");
+                                MessageBox.Show("新版 " + latest + " 已下载完成。" + Environment.NewLine +
+                                    "启动器将退出并自动替换为新版本后重启。", "更新",
+                                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                try { Process.Start("cmd.exe", "/c \"" + Path.Combine(dir, "update.cmd") + "\""); }
+                                catch (Exception ex) { Log("[更新] 启动替换脚本失败: " + ex.Message); }
+                                Application.Exit();
+                            }
+                            else
+                            {
+                                lblVersion.Text = "有新版: " + latest;
+                                Log("[更新] 下载失败, 请到 Release 页面手动下载: " + RepoReleasePage);
+                                try { Process.Start(RepoReleasePage); } catch { }
+                            }
+                        });
+                    });
+                    dl.IsBackground = true;
+                    dl.Start();
                 });
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        // 下载文件到本地, 成功且体积有效返回 true
+        private bool DownloadFile(string url, string dest)
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.UserAgent = "ChaomiLauncher";
+                req.Timeout = 20000;
+                req.AllowAutoRedirect = true;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (Stream rs = resp.GetResponseStream())
+                using (FileStream fs = File.Create(dest))
+                {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = rs.Read(buf, 0, buf.Length)) > 0) fs.Write(buf, 0, n);
+                }
+                return File.Exists(dest) && new FileInfo(dest).Length > 10000;
+            }
+            catch { return false; }
+        }
+
+        // 写退出后替换脚本: 等待启动器进程退出, 用 .new.exe 覆盖当前 exe, 删除临时包并重启
+        private void WriteUpdateScript(string dir)
+        {
+            string cmd = Path.Combine(dir, "update.cmd");
+            string exe = Path.Combine(dir, "ChaomiLauncher.exe");
+            string neu = Path.Combine(dir, "ChaomiLauncher.new.exe");
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("@echo off");
+            sb.AppendLine(":waitloop");
+            sb.AppendLine("tasklist /FI \"IMAGENAME eq ChaomiLauncher.exe\" | findstr /I \"ChaomiLauncher.exe\" >nul");
+            sb.AppendLine("if not errorlevel 1 ( timeout /t 1 /nobreak >nul & goto waitloop )");
+            sb.AppendLine("copy /Y \"" + neu + "\" \"" + exe + "\"");
+            sb.AppendLine("del \"" + neu + "\"");
+            sb.AppendLine("start \"\" \"" + exe + "\"");
+            File.WriteAllText(cmd, sb.ToString(), Encoding.Default);
         }
     }
 
