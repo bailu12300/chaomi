@@ -113,7 +113,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.5.5";
+        public const string LauncherTag = "launcher-v1.6.1";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -1490,6 +1490,36 @@ namespace ChaomiLauncher
             catch (Exception ex) { Log("[DLSS/FSR 运行时打开失败] " + ex.Message); }
         }
 
+        // 解析 launcher-vX.Y.Z 为四段版本号(剥掉 launcher- 与前导 v), 自包含不依赖 ReleaseForm 的 ParseVer
+        private static long[] ParseLauncherTag(string tag)
+        {
+            long[] v = new long[4];
+            string s = tag ?? "";
+            int dash = s.IndexOf('-');
+            if (dash >= 0) s = s.Substring(dash + 1);
+            s = s.TrimStart('v', 'V');
+            string[] p = s.Split('.');
+            for (int i = 0; i < 4; i++)
+            {
+                long n = 0;
+                if (i < p.Length) long.TryParse(p[i], out n);
+                v[i] = n;
+            }
+            return v;
+        }
+
+        // remote 是否比 local 更新: 语义版本逐段比较, 不用字符串相等, 避免同包反复被判为新版
+        private static bool IsNewer(string remoteTag, string localTag)
+        {
+            long[] a = ParseLauncherTag(remoteTag);
+            long[] b = ParseLauncherTag(localTag);
+            for (int i = 0; i < 4; i++)
+            {
+                if (a[i] != b[i]) return a[i] > b[i];
+            }
+            return false;
+        }
+
         // 版本检查: 直连 GitHub 公开 Release API, 不依赖自建服务器; 网络失败静默跳过。
         // 只认 launcher-v 前缀的 tag, 避免把仓库里其他旧 Release 误判为启动器更新。
         // 发现新版后内置下载: 先落到同目录 ChaomiLauncher.new.exe, 退出后由 update.cmd 覆盖当前 exe 并重启。
@@ -1526,13 +1556,13 @@ namespace ChaomiLauncher
                     bool isLauncherTag = latest != null && latest.StartsWith("launcher-v", StringComparison.Ordinal);
                     if (!isLauncherTag)
                     {
-                        lblVersion.Text = "版本 " + LauncherTag;
+                        lblVersion.Text = "版本 " + LauncherTag.Replace("launcher-", "");
                         if (manual) Log("[检查更新] 暂未查到启动器发布, 或网络不可达, 已跳过。");
                         return;
                     }
-                    if (latest == LauncherTag)
+                    if (!IsNewer(latest, LauncherTag))
                     {
-                        lblVersion.Text = "版本 " + LauncherTag + " · 已是最新";
+                        lblVersion.Text = "版本 " + LauncherTag.Replace("launcher-", "") + " · 已是最新";
                         if (manual) Log("[检查更新] 当前已是最新。");
                         return;
                     }
@@ -1606,14 +1636,21 @@ namespace ChaomiLauncher
             string cmd = Path.Combine(dir, "update.cmd");
             string exe = Path.Combine(dir, "ChaomiLauncher.exe");
             string neu = Path.Combine(dir, "ChaomiLauncher.new.exe");
+            string failLog = Path.Combine(dir, "update-failed.log");
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("@echo off");
             sb.AppendLine(":waitloop");
             sb.AppendLine("tasklist /FI \"IMAGENAME eq ChaomiLauncher.exe\" | findstr /I \"ChaomiLauncher.exe\" >nul");
             sb.AppendLine("if not errorlevel 1 ( timeout /t 1 /nobreak >nul & goto waitloop )");
             sb.AppendLine("copy /Y \"" + neu + "\" \"" + exe + "\"");
+            sb.AppendLine("if errorlevel 1 (");
+            sb.AppendLine("  echo replace failed, kept " + neu + " > \"" + failLog + "\"");
+            sb.AppendLine("  start \"\" \"" + exe + "\"");
+            sb.AppendLine("  exit /b 1");
+            sb.AppendLine(")");
             sb.AppendLine("del \"" + neu + "\"");
             sb.AppendLine("start \"\" \"" + exe + "\"");
+            sb.AppendLine("del \"%~f0\"");
             File.WriteAllText(cmd, sb.ToString(), Encoding.Default);
         }
     }
