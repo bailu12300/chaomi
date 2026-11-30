@@ -6,7 +6,7 @@ GTA6 Xbox 版 · VIctory 转译层的图形化启动器。单文件 WinForms 程
 
 ## 功能
 
-- **目录选择与自动定位**：游戏目录（含 `game_scarlett_master.exe`）、移植层目录（含 `victory.exe`）均可浏览选择；移植层程序自动扫描目录下 `*.exe` 下拉切换（`victory.exe` / `victory-zone.exe`）。记忆目录失效时，启动器自动按包内特征文件（`game_scarlett_master.exe` + `gameos.xvd` / `MicrosoftGame.Config`）在各固定盘与用户下载目录限定深度扫描定位游戏目录；找不到再由用户手动浏览。数据目录留空默认移植层 `data`；**预热缓存留空优先复用本机已有 GTA6 缓存根 `E:\gta\shaders`，否则取游戏目录同盘的 `gta6-victory-cache`**，避免重复编译与占用系统盘，可手动改到其他盘。
+- **目录选择与自动定位**：游戏目录（含 `game_scarlett_master.exe`）、移植层目录（含 `victory.exe`）均可浏览选择；移植层程序自动扫描目录下 `*.exe` 下拉切换。记忆目录失效时，启动器自动按包内特征文件（`game_scarlett_master.exe` + `gameos.xvd` / `MicrosoftGame.Config`）在各固定盘与用户下载目录限定深度扫描定位游戏目录；找不到再由用户手动浏览。数据目录留空默认移植层 `data`；**预热缓存留空优先复用本机已有 GTA6 缓存根 `E:\gta\shaders`，否则取游戏目录同盘的 `gta6-victory-cache`**，避免重复编译与占用系统盘，可手动改到其他盘。
 - **显卡识别与 DLSS 资格**：自动读取显卡型号。**仅 RTX 40 / 50 / 60 系及更新的 N 卡开放 DLSS**；其余显卡（AMD、Intel、RTX 20/30 系等）启动器自动把超分置 `off`、插帧后端强制 `fsr`（FSR3），界面同步锁定并给出提示。
 - **分辨率选择**：`720`（原生 1280×720，负载最低，低配首选）/ `1440`（2560×1440）/ `1080to1440`（1080p 上采样，8GB 推荐）/ `4k`。
 - **超分档位**：`off` / `performance`(0.5×) / `balanced`(0.58×) / `quality`(0.667×) / `ultraperformance`(0.333×) / `dlaa`。
