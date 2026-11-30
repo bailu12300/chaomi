@@ -16,6 +16,8 @@ using System.IO;
 using System.Management;
 using System.Net;
 using System.Reflection;
+using System.IO.Compression;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -101,17 +103,19 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.0.0";
+        public const string LauncherTag = "launcher-v1.1.0";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
+        // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
+        private const long LogLimitBytes = 50L * 1024 * 1024;
 
         private LauncherConfig cfg;
         private bool dlssCapable;
         private string gpuName = "(未检测到显卡)";
         private bool hagsOn;
 
-        private Button btnCheck;
-        private Label lblVersion;
+        private Button btnCheck, btnPack;
+        private Label lblVersion, lblPrivacy;
 
         // 路径控件
         private TextBox txtGameDir, txtVictoryDir, txtDataDir, txtCacheDir;
@@ -217,7 +221,7 @@ namespace ChaomiLauncher
             txtDataDir = NewTextBox(150, y, 180);
             SmallLabel("数据目录(留空=移植层\\data)", 12, y - 16);
             txtCacheDir = NewTextBox(360, y, 180);
-            SmallLabel("缓存目录(留空=移植层\\cache)", 350, y - 16);
+            SmallLabel("预热缓存(留空=游戏同盘\\gta6-victory-cache)", 350, y - 16);
             y += 30;
 
             Label lblHw = GroupLabel("硬件检测", y); y += 26;
@@ -291,33 +295,45 @@ namespace ChaomiLauncher
             btnPreload = new Button();
             btnPreload.Text = "预热着色器(独立)";
             btnPreload.Location = new Point(150, y);
-            btnPreload.Width = 130;
+            btnPreload.Width = 120;
             btnPreload.Click += delegate { RunPreload(); };
             this.Controls.Add(btnPreload);
 
             btnCheck = new Button();
             btnCheck.Text = "检查更新";
-            btnCheck.Location = new Point(290, y);
-            btnCheck.Width = 100;
+            btnCheck.Location = new Point(280, y);
+            btnCheck.Width = 95;
             btnCheck.Click += delegate { CheckUpdate(true); };
             this.Controls.Add(btnCheck);
 
+            btnPack = new Button();
+            btnPack.Text = "打包日志";
+            btnPack.Location = new Point(385, y);
+            btnPack.Width = 95;
+            btnPack.Click += delegate { PackLogs(); };
+            this.Controls.Add(btnPack);
+
             btnOpenLogs = new Button();
             btnOpenLogs.Text = "打开日志目录";
-            btnOpenLogs.Location = new Point(400, y);
+            btnOpenLogs.Location = new Point(490, y);
             btnOpenLogs.Width = 110;
             btnOpenLogs.Click += delegate { OpenLogs(); };
             this.Controls.Add(btnOpenLogs);
 
             btnLaunch = new Button();
             btnLaunch.Text = "开始游戏";
-            btnLaunch.Location = new Point(560, y);
-            btnLaunch.Width = 150;
+            btnLaunch.Location = new Point(610, y);
+            btnLaunch.Width = 110;
             btnLaunch.Height = 34;
             btnLaunch.Font = new Font("Microsoft YaHei", 10F, FontStyle.Bold);
             btnLaunch.Click += delegate { LaunchGame(); };
             this.Controls.Add(btnLaunch);
-            y += 44;
+            y += 30;
+
+            lblPrivacy = SmallLabel("隐私: 本启动器不自动上传日志或本机数据; 检查更新仅取 GitHub 公开版本号。反馈问题请用「打包日志」手动导出后自行提交。", 12, y);
+            lblPrivacy.Width = 724;
+            lblPrivacy.ForeColor = Color.DimGray;
+            y += 24;
 
             txtLog = new TextBox();
             txtLog.Multiline = true;
@@ -541,7 +557,8 @@ namespace ChaomiLauncher
         private void ApplyEnv(ProcessStartInfo psi)
         {
             string dataDir = cfg.DataDir.Length > 0 ? cfg.DataDir : Path.Combine(cfg.VictoryDir, "data");
-            string cacheDir = cfg.CacheDir.Length > 0 ? cfg.CacheDir : Path.Combine(cfg.VictoryDir, "cache");
+            // 预热缓存默认与游戏目录同盘, 避免占用系统盘; 可在界面手动改
+            string cacheDir = cfg.CacheDir.Length > 0 ? cfg.CacheDir : DefaultCacheDir();
             psi.EnvironmentVariables["VICTORY_HOME"] = cfg.VictoryDir;
             psi.EnvironmentVariables["VICTORY_DATA_DIR"] = dataDir;
             psi.EnvironmentVariables["VICTORY_CACHE_DIR"] = cacheDir;
@@ -601,9 +618,104 @@ namespace ChaomiLauncher
             return sb.ToString();
         }
 
+        // 预热缓存默认与游戏目录同盘(取游戏目录所在盘根), 避免占系统盘
+        private string DefaultCacheDir()
+        {
+            string root = Path.GetPathRoot(cfg.GameDir);
+            if (string.IsNullOrEmpty(root)) root = Path.GetPathRoot(cfg.VictoryDir);
+            return Path.Combine(root, "gta6-victory-cache");
+        }
+
+        private string LogsDir()
+        {
+            return Path.Combine(cfg.VictoryDir, "logs");
+        }
+
+        private string LauncherLogPath()
+        {
+            return Path.Combine(LogsDir(), "launcher.log");
+        }
+
+        // 本地日志回收: 日志类文件(.log/.txt)总量超 50MB 时, 按最旧开始删除
+        private void RetainLogs()
+        {
+            try
+            {
+                string dir = LogsDir();
+                if (!Directory.Exists(dir)) return;
+                List<FileInfo> list = Directory.GetFiles(dir)
+                    .Where(delegate(string f) { string e = Path.GetExtension(f).ToLower(); return e == ".log" || e == ".txt"; })
+                    .Select(delegate(string f) { return new FileInfo(f); })
+                    .OrderBy(delegate(FileInfo f) { return f.LastWriteTime; })
+                    .ToList();
+                long total = 0;
+                foreach (FileInfo f in list) total += f.Length;
+                foreach (FileInfo f in list)
+                {
+                    if (total <= LogLimitBytes) break;
+                    try { total -= f.Length; f.Delete(); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private void WriteLogFile(string line)
+        {
+            try
+            {
+                string dir = LogsDir();
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                string lp = LauncherLogPath();
+                if (File.Exists(lp) && new FileInfo(lp).Length > LogLimitBytes)
+                {
+                    string archive = Path.Combine(dir, "launcher.1.log");
+                    if (File.Exists(archive)) File.Delete(archive);
+                    File.Move(lp, archive);
+                }
+                File.AppendAllText(lp, line + Environment.NewLine, Encoding.UTF8);
+            }
+            catch { }
+        }
+
         private void Log(string line)
         {
             txtLog.AppendText(line + Environment.NewLine);
+            WriteLogFile(line);
+        }
+
+        // 手动打包诊断日志到桌面 zip; 仅本地导出, 不做任何自动上传
+        private void PackLogs()
+        {
+            try
+            {
+                string dir = LogsDir();
+                if (!Directory.Exists(dir)) { Log("[打包] 日志目录不存在: " + dir); return; }
+                List<string> files = Directory.GetFiles(dir)
+                    .Where(delegate(string f) { string e = Path.GetExtension(f).ToLower(); return e == ".log" || e == ".txt" || e == ".png"; })
+                    .ToList();
+                if (files.Count == 0) { Log("[打包] 没有可打包的日志文件。"); return; }
+
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
+                string zip = Path.Combine(desktop, "chaomi-logs-" + stamp + ".zip");
+                if (File.Exists(zip)) File.Delete(zip);
+
+                using (ZipArchive archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+                {
+                    foreach (string f in files)
+                    {
+                        archive.CreateEntryFromFile(f, Path.GetFileName(f));
+                    }
+                }
+                long kb = new FileInfo(zip).Length / 1024;
+                Log("[打包] 已导出(未上传): " + zip + "  (" + kb + " KB, " + files.Count + " 个文件)");
+                MessageBox.Show("日志已打包到桌面:\n" + zip + "\n\n该文件仅保存在本机, 不会自动上传; 如需反馈, 请自行把 zip 附到 Issue。",
+                    "打包日志", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                Log("[打包失败] " + ex.Message);
+            }
         }
 
         private bool ValidatePaths()
@@ -630,6 +742,7 @@ namespace ChaomiLauncher
         private void LaunchGame()
         {
             SaveConfig();
+            RetainLogs();
             if (!ValidatePaths()) return;
 
             // 清残留实例, 避免重复实例 3 秒内崩
@@ -675,6 +788,7 @@ namespace ChaomiLauncher
         private void RunPreload()
         {
             SaveConfig();
+            RetainLogs();
             if (!ValidatePaths()) return;
 
             Log("=== 独立预热着色器(victory preload) ===");
