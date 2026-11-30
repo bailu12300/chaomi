@@ -25,9 +25,10 @@ $refs = @(
 
 $src = Join-Path $root 'Program.cs'
 $res = Join-Path $root 'douyin.png'
+$ico = Join-Path $root 'chaomi.ico'
 
 & $csc /nologo /target:winexe /utf8output /codepage:65001 `
-    /out:"$out" $refs "/resource:$res" "$src"
+    /win32icon:"$ico" /out:"$out" $refs "/resource:$res" "/resource:$ico" "$src"
 
 if ($LASTEXITCODE -ne 0) { throw "Build failed, exit=$LASTEXITCODE" }
 Write-Output ("Built: " + $out)

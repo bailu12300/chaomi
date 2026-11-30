@@ -110,7 +110,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.5.4";
+        public const string LauncherTag = "launcher-v1.5.5";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -155,6 +155,7 @@ namespace ChaomiLauncher
 
         public MainForm()
         {
+            this.Icon = LoadAppIcon();
             cfg = LauncherConfig.Load(ConfigPath());
             // 记忆目录无效时, 按包内特征文件自动扫描定位游戏目录; 找不到保留空, 由用户手动浏览
             if (!Directory.Exists(cfg.GameDir) || !File.Exists(Path.Combine(cfg.GameDir, "game_scarlett_master.exe")))
@@ -1093,6 +1094,18 @@ namespace ChaomiLauncher
             catch { return null; }
         }
 
+        // 启动器自定义图标(嵌入资源 chaomi.ico); 加载失败回退系统默认图标
+        internal static Icon LoadAppIcon()
+        {
+            try
+            {
+                Stream st = Assembly.GetExecutingAssembly().GetManifestResourceStream("chaomi.ico");
+                if (st == null) return null;
+                return new Icon(st);
+            }
+            catch { return null; }
+        }
+
         // 右上角抖音号点按复制到剪贴板
         private void CopyDouyin()
         {
@@ -1111,6 +1124,7 @@ namespace ChaomiLauncher
             if (string.IsNullOrEmpty(DouyinUrl)) return;
 
             Form dlg = new Form();
+            dlg.Icon = LoadAppIcon();
             dlg.Text = DouyinTitle;
             dlg.Width = 300;
             dlg.Height = 540;
@@ -1555,6 +1569,7 @@ namespace ChaomiLauncher
         {
             cfg = config;
             configPath = cfgPath;
+            Icon = MainForm.LoadAppIcon();
             Text = "移植层版本";
             Width = 540;
             Height = 380;
@@ -1821,6 +1836,7 @@ namespace ChaomiLauncher
         internal RuntimeForm(LauncherConfig config)
         {
             cfg = config;
+            Icon = MainForm.LoadAppIcon();
             Text = "DLSS / FSR 运行时";
             Width = 540;
             Height = 380;
@@ -1978,6 +1994,7 @@ namespace ChaomiLauncher
 
         public GamepadForm()
         {
+            Icon = MainForm.LoadAppIcon();
             Text = "手柄功能测试 (XInput)";
             Width = 640;
             Height = 600;

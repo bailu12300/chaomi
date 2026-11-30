@@ -8,6 +8,9 @@ launcher/config.ini
 # 测试截图
 launcher/bin/shot*.png
 
+# 图标源大图(由 make-icon.ps1 生成 chaomi.ico 入库, 源图不进仓库)
+launcher/chaomi-src.png
+
 # 运行时生成的自更新临时文件
 launcher/update.cmd
 launcher/*.new.exe
