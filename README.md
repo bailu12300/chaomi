@@ -132,6 +132,87 @@ FidelityFX: asked_render=[960, 540] asked_output=[1920, 1080]
 
 ---
 
+## 插帧后端：DLSS FG 优先，自动回退 FSR3
+
+`--fg-type` 决定插帧用哪套后端，源码里唯一成立的自动降级链就在插帧这一层：
+
+| `--fg-type` | 行为 |
+|---|---|
+| `auto` | DLSS FG 本机支持就用 DLSS FG；DLSS FG 跑不了时，层内自动回落 FSR3 |
+| `dlss` | 只请求 DLSS FG，不可用就不开插帧 |
+| `fsr` | 只用 FSR3，不请求 DLSS FG |
+| `fsr4` | PC 端 FSR 超分路线 |
+
+两条硬约束（源码核实，别踩）：
+
+1. **超分本身没有 DLSS→FSR 的自动降级**：Streamline 整组加载失败时，才回退标题自带
+   FidelityFX 720；不存在"DLSS 超分失败自动换 FSR 超分"。
+2. **FSR3 插帧必须搭配 DLSS 超分**：没有 DLSS 超分时，标题自带 FidelityFX 路径会在
+   启动屏 `0x80000003` 退出。不要在 `--dlss off` 时单独请求 FSR 插帧。
+
+本机自检（`victory upscaler-check`，不开标题）：Streamline 2.14.16 加载与签名验证全过，
+DLSS 超分 / DLSS FG / Reflex 均 `supported`；`--device` 交接后 DLSS 三次运算正常；
+`--present` 180 presents / 360 生成帧 `status 0x0`。进游戏后日志确认：
+
+```
+FRAME GEN: DLSS, SUPPORTED HERE (F1 MENU: 2X-6X)
+upscaling  DLSS on, frame generation on, scene at the quality scale (0.6666667)
+```
+
+本次插帧走的是 DLSS FG，FSR3 回退已挂在 `auto` 链里、未触发。
+
+---
+
+## 统一内存高速区 / 低速区（源码改造）
+
+Xbox 统一内存按带宽分**高速区（GPU-optimal）**和**低速区（standard）**两段，兼容层分别
+通过 DXGI 专用显存 / 共享内存、WorkingSet 限额回报给游戏。上游账面默认：Series X
+10 GiB + 3.5 GiB；Series S 原代码高速区为 0、全部算标准区 7776 MiB。
+
+改造后两段容量可用环境变量覆盖，Series S 默认划出 2 GiB 高速区、其余 5728 MiB 标准区，
+总量仍是官方 7776 MiB：
+
+| 变量 | 含义 | 单位 |
+|---|---|---|
+| `VICTORY_FAST_MB` | 高速区容量 | MiB |
+| `VICTORY_STANDARD_MB` | 低速区容量 | MiB |
+
+> 这只是**账面容量回报**：实际用量没有按区拆分统计，也不模拟物理地址段隔离或带宽分区；
+> `coherent / wc / noncoherent` 是缓存一致性类别，不是带宽高低速区。改动细节、diff 和
+> 编译前提见 [`docs/按区内存改造.md`](docs/按区内存改造.md)。
+
+---
+
+## 8GB 低配准入与 CPU 合并开关
+
+除超分/插帧档位外，8GB 卡要稳住帧时间，还需要一组内存准入与 CPU 侧合并开关（写死在
+`scripts/启动-低配按区-FS回退.ps1`）：
+
+| 类别 | 变量 | 作用 |
+|---|---|---|
+| 纹理预算 | `TEXTURE_ROOM_PERCENT=70` | 纹理占显存预算封顶 70%（合法范围 50–97），余量留给插帧 |
+| 纹理驻留 | `TEXTURE_SOFT_MB=3000`、`SLOT_EVICT=1`、`SAMPLED_MARKS=1`、`BUDGET_PACK=1`、`SAMPLED_EVICT=0` | 软上限与驻留回收，避免黑块 |
+| 内存准入 | `PIPELINE_WORKERS=2`、`MEMORY_FLOOR_MB=2048`、`COMMIT_FLOOR_MB=4096`、`ALLOCATOR_TRIM=1` | 限制并发管线与提交量，压力期主动回收 |
+| CPU 合并 | `GPU_DETILE=1`、`INDIRECT_MERGE=1`、`EFFICIENCY_MODE=1`、`WIDE_MERGE=1`、`LAZY_VIEWS=1` | 减少 CPU 侧副本与提交开销 |
+| 其他 | `CARD_ROOM_FOR_TARGETS_MB=1536`、`JOIN_PARTS=1`、`LEVELS_ON_DEMAND=0`、`BVH_MISS=1` | 渲染目标预留、零件合并、按需关卡关闭 |
+
+---
+
+## 自编译基线踩坑
+
+基于上游 **main 最新快照**本地 `cargo build --release` 出的 exe，在本机出现渲染回归：
+先纯黑 0fps，把高速区压到最小后变为整体洗白/过曝（房屋栈桥轮廓在、细节丢失），draws
+暴涨到 1.5 万。同机同开关下，已发布的 05 release 出帧且色彩正常。
+
+排查结论：改动只动 `console.rs` 的两段账面容量，路径上不连光照/调色；调容量 env 也不
+改变过曝，**回归来自 main 快照相对 release 的渲染链路，不是按区改动引入**。本地是浅
+克隆、只有 main 单 commit，拿不到 05 对应源码基线。
+
+**结论**：要把按区容量编入可出帧的 exe，应选已实测能出帧的 release 基线；未发布的 main
+快照不适合作为 8GB 机器的编译基线。
+
+---
+
 ## 帧生成的代价（必须知道）
 
 1. **吃显存**：插帧需要预留约 1/5 显存预算，脚本会自动把 `VICTORY_TEXTURE_ROOM_PERCENT` 从 97 降到 80：
@@ -205,7 +286,7 @@ $DataRoot = 'D:\victory-data'            # 缓存与存档
 .\scripts\启动-通用模板.ps1
 ```
 
-本机实测参数（完整版见 `scripts/启动-最优配置.ps1`）：
+本机实测参数（完整版见 `scripts/启动-最优配置.ps1`）；低配按区 + DLSS 超分 / 插帧自动回退 FSR3 的参数化版本见 `scripts/启动-低配按区-FS回退.ps1`。
 
 ```powershell
 -Build release -SeriesS -Dlss performance -FrameGen -FrameGenX 3 -Fps 45
@@ -234,6 +315,7 @@ $DataRoot = 'D:\victory-data'            # 缓存与存档
 | 画面全是彩色噪点碎屑 | DLSS 内部异常或显存溢出花屏 | 降回 `performance`；仍不行退回 `-Dlss off` |
 | 启动 3 秒内崩在 `victory-image-*.dll` | 上一局进程没退干净 | 重启前确认 `Get-Process victory` 为空 |
 | 帧数长期低于 10 | 走到了 `quality`/原生渲染 | 改回 `performance` |
+| 自编译 exe 纯黑或整体洗白/过曝、draws 暴涨 | main 快照相对 release 的渲染回归（非按区改动） | 换已实测出帧的 release 基线重编；不要用未发布 main 快照 |
 
 更多原始日志与测量方法见 [`docs/实测数据.md`](docs/实测数据.md)。
 
