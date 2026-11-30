@@ -110,7 +110,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.5.3";
+        public const string LauncherTag = "launcher-v1.5.4";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -788,17 +788,23 @@ namespace ChaomiLauncher
         }
 
         // 8GB 低配准入 + CPU 侧合并开关(来自本机实测 lowspec 链路)
+        // 数值对照上游 SETTINGS 基线与 8GB 卡默认值核定: 目标缓冲预留/arena/buffer 上限不再压到 1.5G,
+        // 避免渲染目标挤爆纹理队列、arena 被挤到系统内存加重物理内存压力。
         private Dictionary<string, string> LowSpecSets(bool frameGen)
         {
             Dictionary<string, string> s = new Dictionary<string, string>();
             s["VICTORY_TEXTURE_ROOM_PERCENT"] = cfg.TextureRoom.ToString();
-            s["VICTORY_MEMORY_CARD_MB"] = "1536";
-            s["VICTORY_CARD_BUFFERS_MB"] = "1536";
+            // arena 拷贝允许留在显存的上限: 上游默认 4096, 8G 卡折中 2048, 余量给系统内存
+            s["VICTORY_MEMORY_CARD_MB"] = "2048";
+            // 标题 buffer 拷贝留在显存的上限: 上游 <=12G 预算默认 512, 折中 1024
+            s["VICTORY_CARD_BUFFERS_MB"] = "1024";
             s["VICTORY_LEVELS_ON_DEMAND"] = "0";
-            s["VICTORY_CARD_ROOM_FOR_TARGETS_MB"] = "1536";
+            // 渲染目标预留: 上游 8GB 卡默认 2560MB, 压到 1536 会在首帧挤爆纹理队列(日志 no room)
+            s["VICTORY_CARD_ROOM_FOR_TARGETS_MB"] = "2560";
             s["VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS"] = "8000";
             s["VICTORY_THIN"] = frameGen ? "1" : "0";
-            s["VICTORY_JOIN_PARTS"] = "1";
+            // 提交合并: 上游基线 8(合并相邻提交, 降低 CPU 提交瓶颈), 不再关成 1
+            s["VICTORY_JOIN_PARTS"] = "8";
             s["VICTORY_TEXTURE_SOFT_MB"] = "3000";
             s["VICTORY_COMPILE_MEMORY"] = "0";
             s["VICTORY_SLOT_EVICT"] = "1";
@@ -810,7 +816,7 @@ namespace ChaomiLauncher
             s["VICTORY_EFFICIENCY_MODE"] = "1";
             s["VICTORY_WIDE_MERGE"] = "1";
             s["VICTORY_LAZY_VIEWS"] = "1";
-            s["VICTORY_PIPELINE_WORKERS"] = "2";
+            // 管线编译并发: 不写死, 交层按 limited-RAM 自动取(≤32G 内存 clamp 2~8), 避免冷缓存排队
             s["VICTORY_MEMORY_FLOOR_MB"] = "2048";
             s["VICTORY_ALLOCATOR_TRIM"] = "1";
             return s;
@@ -842,6 +848,12 @@ namespace ChaomiLauncher
             if (!dlssCapable) { dlss = "off"; fgType = "fsr"; }
             // 插帧关闭时不带 fg 后端
             if (!fg) fgType = "";
+            // 原生 720p(1280x720) 下 ultraperformance 内部 0.33x 低于 DLSS 最小渲染尺寸, 层内返回 0x0; 自动降到 performance(0.5x)
+            if (cfg.Res == "720" && dlss == "ultraperformance")
+            {
+                Log("720p 下 ultraperformance 内部尺寸非法(日志 0x0), 已自动改用 performance");
+                dlss = "performance";
+            }
 
             List<string> args = new List<string>();
             args.Add("play");
