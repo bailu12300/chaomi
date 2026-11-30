@@ -1687,6 +1687,8 @@ namespace ChaomiLauncher
     {
         private const string RepoReleasesApi = "https://api.github.com/repos/bailu12300/chaomi/releases?per_page=100";
         private const string RuntimePrefix = "runtime-";
+        private const string RuntimeZipName = "runtime-dlss-fsr.zip";
+        private const string RepoReleaseDownload = "https://github.com/bailu12300/chaomi/releases/download/";
 
         // 运行时清单: 相对移植层目录 / 最小有效字节 / 分组
         private static readonly string[][] RuntimeFiles = new string[][]
@@ -1792,12 +1794,12 @@ namespace ChaomiLauncher
                 if (body != null)
                 {
                     MatchCollection tags = Regex.Matches(body, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
-                    MatchCollection urls = Regex.Matches(body, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.zip)\"");
-                    for (int i = 0; i < tags.Count; i++)
+                    foreach (Match m in tags)
                     {
-                        if (tags[i].Groups[1].Value.StartsWith(RuntimePrefix, StringComparison.Ordinal))
+                        if (m.Groups[1].Value.StartsWith(RuntimePrefix, StringComparison.Ordinal))
                         {
-                            if (i < urls.Count) zipUrl = urls[i].Groups[1].Value;
+                            // 资产名固定, 按 tag 拼直链, 避免 tag/资产索引错位
+                            zipUrl = RepoReleaseDownload + m.Groups[1].Value + "/" + RuntimeZipName;
                             break;
                         }
                     }
