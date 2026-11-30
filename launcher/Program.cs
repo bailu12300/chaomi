@@ -44,6 +44,7 @@ namespace ChaomiLauncher
         public int TextureRoom = 60;
         public bool Preload = false;
         public int Fps = 30;
+        public string UpstreamTag = "";
 
         public static LauncherConfig Load(string path)
         {
@@ -73,6 +74,7 @@ namespace ChaomiLauncher
                     case "TextureRoom": c.TextureRoom = int.Parse(v); break;
                     case "Preload": c.Preload = (v == "1"); break;
                     case "Fps": c.Fps = int.Parse(v); break;
+                    case "UpstreamTag": c.UpstreamTag = v; break;
                 }
             }
             return c;
@@ -96,6 +98,7 @@ namespace ChaomiLauncher
             sb.AppendLine("TextureRoom=" + TextureRoom);
             sb.AppendLine("Preload=" + (Preload ? "1" : "0"));
             sb.AppendLine("Fps=" + Fps);
+            sb.AppendLine("UpstreamTag=" + UpstreamTag);
             File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
         }
     }
@@ -104,7 +107,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.4.0";
+        public const string LauncherTag = "launcher-v1.5.0";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -127,8 +130,9 @@ namespace ChaomiLauncher
         private double memGb;
         private bool mobileGpu;
 
-        private Button btnCheck, btnPack, btnGamepad;
-        private Label lblVersion, lblPrivacy, lblSys, lblCpuMem, lblReq, lblCache;
+        private Button btnCheck, btnPack, btnGamepad, btnRuntime, btnDlssFsr;
+        private Label lblVersion, lblPrivacy, lblSys, lblCpuMem, lblReq, lblCache, lblDisclaimer;
+        private LinkLabel lnkDouyin;
 
         // 路径控件
         private TextBox txtGameDir, txtVictoryDir, txtDataDir, txtCacheDir;
@@ -322,6 +326,16 @@ namespace ChaomiLauncher
             this.Font = new Font("Microsoft YaHei", 9F);
 
             int y = 12;
+
+            lnkDouyin = new LinkLabel();
+            lnkDouyin.Text = "抖音: " + DouyinId + "  (点按复制)";
+            lnkDouyin.Location = new Point(470, 12);
+            lnkDouyin.Size = new Size(278, 18);
+            lnkDouyin.TextAlign = ContentAlignment.MiddleRight;
+            lnkDouyin.LinkBehavior = LinkBehavior.HoverUnderline;
+            lnkDouyin.Click += delegate { CopyDouyin(); };
+            this.Controls.Add(lnkDouyin);
+
             Label lblPath = GroupLabel("路径", y); y += 26;
 
             RowLabel("游戏目录", 12, y);
@@ -434,51 +448,70 @@ namespace ChaomiLauncher
             lblFgNote = SmallLabel("", 12, y); lblFgNote.Width = 700; lblFgNote.ForeColor = Color.DarkRed;
             y += 26;
 
-            // 按钮行: 五个工具按钮等宽等距, 开始游戏靠右突出
+            // 按钮行: 七个工具按钮等宽等距, 开始游戏靠右突出
             btnPreload = new Button();
             btnPreload.Text = "预热着色器";
             btnPreload.Location = new Point(12, y);
-            btnPreload.Width = 92;
+            btnPreload.Width = 76;
             btnPreload.Click += delegate { RunPreload(); };
             this.Controls.Add(btnPreload);
 
             btnCheck = new Button();
             btnCheck.Text = "检查更新";
-            btnCheck.Location = new Point(112, y);
-            btnCheck.Width = 92;
+            btnCheck.Location = new Point(94, y);
+            btnCheck.Width = 76;
             btnCheck.Click += delegate { CheckUpdate(true); };
             this.Controls.Add(btnCheck);
 
             btnPack = new Button();
             btnPack.Text = "打包日志";
-            btnPack.Location = new Point(212, y);
-            btnPack.Width = 92;
+            btnPack.Location = new Point(176, y);
+            btnPack.Width = 76;
             btnPack.Click += delegate { PackLogs(); };
             this.Controls.Add(btnPack);
 
             btnOpenLogs = new Button();
             btnOpenLogs.Text = "打开日志";
-            btnOpenLogs.Location = new Point(312, y);
-            btnOpenLogs.Width = 92;
+            btnOpenLogs.Location = new Point(258, y);
+            btnOpenLogs.Width = 76;
             btnOpenLogs.Click += delegate { OpenLogs(); };
             this.Controls.Add(btnOpenLogs);
 
             btnGamepad = new Button();
             btnGamepad.Text = "手柄测试";
-            btnGamepad.Location = new Point(412, y);
-            btnGamepad.Width = 92;
+            btnGamepad.Location = new Point(340, y);
+            btnGamepad.Width = 76;
             btnGamepad.Click += delegate { OpenGamepad(); };
             this.Controls.Add(btnGamepad);
 
+            btnRuntime = new Button();
+            btnRuntime.Text = "移植层版本";
+            btnRuntime.Location = new Point(422, y);
+            btnRuntime.Width = 76;
+            btnRuntime.Click += delegate { OpenRelease(); };
+            this.Controls.Add(btnRuntime);
+
+            btnDlssFsr = new Button();
+            btnDlssFsr.Text = "DLSS/FSR";
+            btnDlssFsr.Location = new Point(504, y);
+            btnDlssFsr.Width = 76;
+            btnDlssFsr.Click += delegate { OpenRuntime(); };
+            this.Controls.Add(btnDlssFsr);
+
             btnLaunch = new Button();
             btnLaunch.Text = "开始游戏";
-            btnLaunch.Location = new Point(520, y);
-            btnLaunch.Width = 190;
+            btnLaunch.Location = new Point(592, y);
+            btnLaunch.Width = 140;
             btnLaunch.Height = 34;
             btnLaunch.Font = new Font("Microsoft YaHei", 10F, FontStyle.Bold);
             btnLaunch.Click += delegate { LaunchGame(); };
             this.Controls.Add(btnLaunch);
             y += 30;
+
+            lblDisclaimer = SmallLabel("声明: 本项目为开源学习用途, 仅供个人研究测试, 禁止商业盈利、二次售卖或用于任何付费服务。", 12, y);
+            lblDisclaimer.Width = 724;
+            lblDisclaimer.ForeColor = Color.Firebrick;
+            y += 24;
 
             lblPrivacy = SmallLabel("隐私: 本启动器不自动上传日志或本机数据; 检查更新仅取 GitHub 公开版本号。反馈问题请用「打包日志」手动导出后自行提交。", 12, y);
             lblPrivacy.Width = 724;
@@ -629,14 +662,15 @@ namespace ChaomiLauncher
             lblVersion.Text = "版本 " + LauncherTag.Replace("launcher-", "");
 
             // 打开即自动检测已有着色器预热缓存, 就绪则启动时跳过重复编译
+            string cacheDirInfo = cfg.CacheDir.Length > 0 ? cfg.CacheDir : DefaultCacheDir();
             if (CacheReady())
             {
-                lblCache.Text = "着色器缓存: ✓ 已就绪(已预热, 启动时自动跳过重复编译)";
+                lblCache.Text = "着色器缓存: ✓ 已就绪 · 目录 " + cacheDirInfo;
                 lblCache.ForeColor = Color.DarkGreen;
             }
             else
             {
-                lblCache.Text = "着色器缓存: ✗ 未检测到已预热缓存(首次/更新驱动后建议先预热)";
+                lblCache.Text = "着色器缓存: ✗ 未就绪 · 目录 " + cacheDirInfo + "(首次/更新驱动后建议先预热)";
                 lblCache.ForeColor = Color.DarkOrange;
             }
         }
@@ -1011,6 +1045,18 @@ namespace ChaomiLauncher
             catch { return null; }
         }
 
+        // 右上角抖音号点按复制到剪贴板
+        private void CopyDouyin()
+        {
+            try
+            {
+                Clipboard.SetText(DouyinId);
+                Log("[抖音号] 已复制到剪贴板: " + DouyinId);
+                MessageBox.Show("抖音号 " + DouyinId + " 已复制到剪贴板。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex) { Log("[复制抖音号失败] " + ex.Message); }
+        }
+
         // 每次打开启动器自动弹出抖音名片: 二维码 + 昵称/抖音号 + 浏览器跳转按钮
         private void ShowPromo()
         {
@@ -1144,13 +1190,18 @@ namespace ChaomiLauncher
             RetainLogs();
             if (!ValidatePaths()) return;
 
+            // 预热缓存目录: 以界面填写为准, 留空走默认目录; 预热进程与游戏启动共用同一目录
+            string cacheDir = cfg.CacheDir.Length > 0 ? cfg.CacheDir : DefaultCacheDir();
+            try { Directory.CreateDirectory(cacheDir); } catch { }
+
             if (CacheReady())
             {
-                Log("[跳过预热] 检测到已有可用着色器缓存, 无需重复预热; 如需强制重编请先删除缓存目录下的 shaders\\pipelines。");
+                Log("[跳过预热] 检测到已有可用着色器缓存(" + cacheDir + "), 无需重复预热; 如需强制重编请先删除缓存目录下的 shaders\\pipelines。");
                 return;
             }
 
             Log("=== 独立预热着色器(victory preload) ===");
+            Log("[预热缓存目录] " + cacheDir);
             string args = "preload \"" + cfg.GameDir + "\"";
             Log(VictoryExePath() + " " + args);
 
@@ -1164,6 +1215,8 @@ namespace ChaomiLauncher
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
                 ApplyEnv(psi);
+                // 显式把解析后的缓存目录带上预热进程, 避免落到默认位置
+                psi.EnvironmentVariables["VICTORY_CACHE_DIR"] = cacheDir;
                 psi.EnvironmentVariables.Remove("VICTORY_LOG_FILE");
 
                 Process p = new Process();
@@ -1196,6 +1249,18 @@ namespace ChaomiLauncher
         {
             try { new GamepadForm().Show(); }
             catch (Exception ex) { Log("[手柄测试打开失败] " + ex.Message); }
+        }
+
+        private void OpenRelease()
+        {
+            try { new ReleaseForm(cfg, ConfigPath()).Show(); }
+            catch (Exception ex) { Log("[移植层版本打开失败] " + ex.Message); }
+        }
+
+        private void OpenRuntime()
+        {
+            try { new RuntimeForm(cfg).Show(); }
+            catch (Exception ex) { Log("[DLSS/FSR 运行时打开失败] " + ex.Message); }
         }
 
         // 版本检查: 直连 GitHub 公开 Release API, 不依赖自建服务器; 网络失败静默跳过。
@@ -1365,6 +1430,424 @@ namespace ChaomiLauncher
             v.wLeftMotorSpeed = left;
             v.wRightMotorSpeed = right;
             XInputSetState(index, ref v);
+        }
+    }
+
+    // ---------------------------- 网络 / 下载辅助 ----------------------------
+    internal static class NetHelp
+    {
+        internal static string HttpGetBody(string url)
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.UserAgent = "ChaomiLauncher";
+                req.Timeout = 8000;
+                req.AllowAutoRedirect = true;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (Stream rs = resp.GetResponseStream())
+                using (StreamReader sr = new StreamReader(rs, Encoding.UTF8))
+                {
+                    return sr.ReadToEnd();
+                }
+            }
+            catch { return null; }
+        }
+
+        internal static bool DownloadFile(string url, string dest)
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.UserAgent = "ChaomiLauncher";
+                req.Timeout = 20000;
+                req.AllowAutoRedirect = true;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (Stream rs = resp.GetResponseStream())
+                using (FileStream fs = File.Create(dest))
+                {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = rs.Read(buf, 0, buf.Length)) > 0) fs.Write(buf, 0, n);
+                }
+                return File.Exists(dest) && new FileInfo(dest).Length > 1000;
+            }
+            catch { return false; }
+        }
+
+        internal static string FormatSize(long bytes)
+        {
+            if (bytes >= 1048576) return (bytes / 1048576).ToString() + " MB";
+            if (bytes >= 1024) return (bytes / 1024).ToString() + " KB";
+            return bytes.ToString() + " B";
+        }
+    }
+
+    // ---------------------------- 移植层版本窗口(独立入口) ----------------------------
+    internal class ReleaseForm : Form
+    {
+        private const string RepoReleasesApi = "https://api.github.com/repos/bailu12300/chaomi/releases?per_page=100";
+        private const string UpstreamPrefix = "upstream-";
+        private const int KeepLocal = 3;
+
+        private readonly LauncherConfig cfg;
+        private readonly string configPath;
+        private List<ReleaseItem> items = new List<ReleaseItem>();
+
+        private ListBox lstRelease;
+        private Button btnRefresh, btnApplyRelease, btnClose;
+        private Label lblStatus;
+
+        internal ReleaseForm(LauncherConfig config, string cfgPath)
+        {
+            cfg = config;
+            configPath = cfgPath;
+            Text = "移植层版本";
+            Width = 540;
+            Height = 380;
+            Font = new Font("Microsoft YaHei", 9F);
+            StartPosition = FormStartPosition.CenterParent;
+            BuildUi();
+            RefreshReleases();
+        }
+
+        private void BuildUi()
+        {
+            Label tip = new Label();
+            tip.Text = "版本只从本仓库拉取, 手动下载切换; 本机保留最新 " + KeepLocal + " 个移植层备份可回退。";
+            tip.Location = new Point(12, 10);
+            tip.Size = new Size(510, 30);
+            this.Controls.Add(tip);
+
+            lstRelease = new ListBox();
+            lstRelease.Location = new Point(12, 46);
+            lstRelease.Size = new Size(510, 190);
+            this.Controls.Add(lstRelease);
+
+            btnRefresh = new Button();
+            btnRefresh.Text = "刷新列表";
+            btnRefresh.Location = new Point(12, 250);
+            btnRefresh.Size = new Size(90, 28);
+            btnRefresh.Click += delegate { RefreshReleases(); };
+            this.Controls.Add(btnRefresh);
+
+            btnApplyRelease = new Button();
+            btnApplyRelease.Text = "下载并切换";
+            btnApplyRelease.Location = new Point(112, 250);
+            btnApplyRelease.Size = new Size(120, 28);
+            btnApplyRelease.Click += delegate { ApplyRelease(); };
+            this.Controls.Add(btnApplyRelease);
+
+            lblStatus = new Label();
+            lblStatus.Location = new Point(12, 300);
+            lblStatus.Size = new Size(380, 30);
+            this.Controls.Add(lblStatus);
+
+            btnClose = new Button();
+            btnClose.Text = "关闭";
+            btnClose.Location = new Point(426, 298);
+            btnClose.Size = new Size(96, 28);
+            btnClose.Click += delegate { this.Close(); };
+            this.Controls.Add(btnClose);
+        }
+
+        private void RefreshReleases()
+        {
+            lblStatus.Text = "正在拉取移植层版本列表…";
+            btnRefresh.Enabled = false;
+            Thread t = new Thread(delegate()
+            {
+                List<ReleaseItem> loaded = FetchUpstreamReleases();
+                this.Invoke((MethodInvoker)delegate()
+                {
+                    items = loaded;
+                    lstRelease.Items.Clear();
+                    foreach (ReleaseItem r in items)
+                    {
+                        string cur = r.Tag == cfg.UpstreamTag ? "  [当前]" : "";
+                        lstRelease.Items.Add(r.UpTag + "  ·  " + r.Published + cur);
+                    }
+                    lblStatus.Text = items.Count > 0 ? "共 " + items.Count + " 个移植层版本(最新在前)。" : "未查到移植层版本。";
+                    btnRefresh.Enabled = true;
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private List<ReleaseItem> FetchUpstreamReleases()
+        {
+            List<ReleaseItem> result = new List<ReleaseItem>();
+            string body = NetHelp.HttpGetBody(RepoReleasesApi);
+            if (body == null) return result;
+
+            MatchCollection tags = Regex.Matches(body, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+            MatchCollection times = Regex.Matches(body, "\"published_at\"\\s*:\\s*\"([^\"]+)\"");
+            for (int i = 0; i < tags.Count; i++)
+            {
+                string tag = tags[i].Groups[1].Value;
+                if (!tag.StartsWith(UpstreamPrefix, StringComparison.Ordinal)) continue;
+                string upTag = tag.Substring(UpstreamPrefix.Length);
+                string pub = i < times.Count ? times[i].Groups[1].Value : "";
+                string url = "https://github.com/bailu12300/chaomi/releases/download/" + tag + "/victory.exe";
+                result.Add(new ReleaseItem(tag, upTag, url, pub));
+            }
+            return result;
+        }
+
+        private void ApplyRelease()
+        {
+            int idx = lstRelease.SelectedIndex;
+            if (idx < 0 || idx >= items.Count)
+            {
+                MessageBox.Show("请先在列表里选择一个版本。", "提示");
+                return;
+            }
+            ReleaseItem r = items[idx];
+            string dir = cfg.VictoryDir;
+            if (!Directory.Exists(dir))
+            {
+                MessageBox.Show("移植层目录不存在: " + dir, "提示");
+                return;
+            }
+
+            btnApplyRelease.Enabled = false;
+            lblStatus.Text = "正在下载 " + r.UpTag + " …";
+            Thread t = new Thread(delegate()
+            {
+                string versionsDir = Path.Combine(dir, "versions");
+                Directory.CreateDirectory(versionsDir);
+                string local = Path.Combine(versionsDir, "victory-" + r.UpTag + ".exe");
+                bool ok = false;
+                string err = "";
+                try
+                {
+                    if (!File.Exists(local) || new FileInfo(local).Length < 1000000)
+                        ok = NetHelp.DownloadFile(r.Url, local);
+                    else
+                        ok = true;
+
+                    if (ok)
+                    {
+                        string target = Path.Combine(dir, cfg.VictoryExe);
+                        File.Copy(local, target, true);
+                        cfg.UpstreamTag = r.Tag;
+                        cfg.Save(configPath);
+                        PruneLocalVersions(versionsDir);
+                    }
+                }
+                catch (Exception ex) { err = ex.Message; ok = false; }
+
+                this.Invoke((MethodInvoker)delegate()
+                {
+                    btnApplyRelease.Enabled = true;
+                    if (ok)
+                    {
+                        lblStatus.Text = "已切换到 " + r.UpTag + "。";
+                        MessageBox.Show("已下载并切换到 " + r.UpTag + "。", "完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        RefreshReleases();
+                    }
+                    else
+                    {
+                        lblStatus.Text = "切换失败: " + err;
+                        MessageBox.Show("切换失败, 请先关闭游戏后重试。" + Environment.NewLine + err, "失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void PruneLocalVersions(string versionsDir)
+        {
+            DirectoryInfo di = new DirectoryInfo(versionsDir);
+            FileInfo[] exes = di.GetFiles("victory-*.exe");
+            Array.Sort(exes, delegate(FileInfo a, FileInfo b) { return b.LastWriteTime.CompareTo(a.LastWriteTime); });
+            for (int i = KeepLocal; i < exes.Length; i++)
+            {
+                try { exes[i].Delete(); } catch { }
+            }
+        }
+
+        private class ReleaseItem
+        {
+            public string Tag;
+            public string UpTag;
+            public string Url;
+            public string Published;
+            public ReleaseItem(string tag, string upTag, string url, string published)
+            {
+                Tag = tag; UpTag = upTag; Url = url; Published = published;
+            }
+        }
+    }
+
+    // ---------------------------- DLSS / FSR 运行时窗口(独立入口) ----------------------------
+    internal class RuntimeForm : Form
+    {
+        private const string RepoReleasesApi = "https://api.github.com/repos/bailu12300/chaomi/releases?per_page=100";
+        private const string RuntimePrefix = "runtime-";
+
+        // 运行时清单: 相对移植层目录 / 最小有效字节 / 分组
+        private static readonly string[][] RuntimeFiles = new string[][]
+        {
+            new string[] { @"Streamline\bin\x64\nvngx_dlss.dll",            "10000000", "DLSS 超分" },
+            new string[] { @"Streamline\bin\x64\nvngx_dlssg.dll",          "1000000",  "DLSS 帧生成" },
+            new string[] { @"Streamline\bin\x64\sl.common.dll",             "100000",   "DLSS 运行时" },
+            new string[] { @"Streamline\bin\x64\sl.dlss.dll",               "100000",   "DLSS 运行时" },
+            new string[] { @"Streamline\bin\x64\sl.dlss_g.dll",             "100000",   "DLSS 运行时" },
+            new string[] { @"Streamline\bin\x64\sl.interposer.dll",          "100000",   "DLSS 运行时" },
+            new string[] { @"Streamline\bin\x64\sl.pcl.dll",                "100000",   "DLSS 运行时" },
+            new string[] { @"Streamline\bin\x64\sl.reflex.dll",            "100000",   "DLSS 运行时" },
+            new string[] { @"fidelityfx\amd_fidelityfx_framegeneration_dx12.dll", "5000000", "FSR 帧生成" },
+            new string[] { @"fidelityfx\amd_fidelityfx_loader_dx12.dll",     "10000",    "FSR 帧生成" },
+            new string[] { @"D3D12\D3D12Core.dll",                          "1000000",  "D3D12 运行时" },
+        };
+
+        private readonly LauncherConfig cfg;
+        private ListBox lstRuntime;
+        private Button btnCheckRuntime, btnApplyRuntime, btnClose;
+        private Label lblStatus;
+
+        internal RuntimeForm(LauncherConfig config)
+        {
+            cfg = config;
+            Text = "DLSS / FSR 运行时";
+            Width = 540;
+            Height = 380;
+            Font = new Font("Microsoft YaHei", 9F);
+            StartPosition = FormStartPosition.CenterParent;
+            BuildUi();
+            CheckRuntime();
+        }
+
+        private void BuildUi()
+        {
+            Label tip = new Label();
+            tip.Text = "检查 DLSS / FSR 运行时是否齐全; 缺失时从远端一键补齐, 不内置在启动器内。";
+            tip.Location = new Point(12, 10);
+            tip.Size = new Size(510, 30);
+            this.Controls.Add(tip);
+
+            lstRuntime = new ListBox();
+            lstRuntime.Location = new Point(12, 46);
+            lstRuntime.Size = new Size(510, 190);
+            this.Controls.Add(lstRuntime);
+
+            btnCheckRuntime = new Button();
+            btnCheckRuntime.Text = "检查状态";
+            btnCheckRuntime.Location = new Point(12, 250);
+            btnCheckRuntime.Size = new Size(90, 28);
+            btnCheckRuntime.Click += delegate { CheckRuntime(); };
+            this.Controls.Add(btnCheckRuntime);
+
+            btnApplyRuntime = new Button();
+            btnApplyRuntime.Text = "一键补齐";
+            btnApplyRuntime.Location = new Point(112, 250);
+            btnApplyRuntime.Size = new Size(120, 28);
+            btnApplyRuntime.Click += delegate { ApplyRuntime(); };
+            this.Controls.Add(btnApplyRuntime);
+
+            lblStatus = new Label();
+            lblStatus.Location = new Point(12, 300);
+            lblStatus.Size = new Size(380, 30);
+            this.Controls.Add(lblStatus);
+
+            btnClose = new Button();
+            btnClose.Text = "关闭";
+            btnClose.Location = new Point(426, 298);
+            btnClose.Size = new Size(96, 28);
+            btnClose.Click += delegate { this.Close(); };
+            this.Controls.Add(btnClose);
+        }
+
+        private void CheckRuntime()
+        {
+            lstRuntime.Items.Clear();
+            int missing = 0;
+            string dir = cfg.VictoryDir;
+            foreach (string[] row in RuntimeFiles)
+            {
+                string rel = row[0];
+                long min = long.Parse(row[1]);
+                string kind = row[2];
+                string full = Path.Combine(dir, rel);
+                bool ok = File.Exists(full) && new FileInfo(full).Length >= min;
+                if (!ok) missing++;
+                string size = File.Exists(full) ? NetHelp.FormatSize(new FileInfo(full).Length) : "-";
+                lstRuntime.Items.Add((ok ? "✓" : "✗") + " [" + kind + "] " + rel + "  (" + size + ")");
+            }
+            lblStatus.Text = missing == 0 ? "运行时齐全: DLSS / FSR 可正常使用。" : "缺少 " + missing + " 个运行时文件, 可点“一键补齐”。";
+            btnApplyRuntime.Enabled = missing > 0;
+        }
+
+        private void ApplyRuntime()
+        {
+            btnApplyRuntime.Enabled = false;
+            lblStatus.Text = "正在查询远端运行时包…";
+            Thread t = new Thread(delegate()
+            {
+                string zipUrl = null;
+                string body = NetHelp.HttpGetBody(RepoReleasesApi);
+                if (body != null)
+                {
+                    MatchCollection tags = Regex.Matches(body, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                    MatchCollection urls = Regex.Matches(body, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.zip)\"");
+                    for (int i = 0; i < tags.Count; i++)
+                    {
+                        if (tags[i].Groups[1].Value.StartsWith(RuntimePrefix, StringComparison.Ordinal))
+                        {
+                            if (i < urls.Count) zipUrl = urls[i].Groups[1].Value;
+                            break;
+                        }
+                    }
+                }
+
+                bool ok = false;
+                string err = "";
+                string zip = null;
+                try
+                {
+                    if (zipUrl == null) throw new Exception("远端暂未发布运行时包(runtime-* Release)。");
+                    zip = Path.Combine(Path.GetTempPath(), "chaomi-runtime.zip");
+                    ok = NetHelp.DownloadFile(zipUrl, zip);
+                    if (!ok) throw new Exception("运行时包下载失败。");
+                    ExtractZip(zip, cfg.VictoryDir);
+                }
+                catch (Exception ex) { err = ex.Message; ok = false; }
+
+                this.Invoke((MethodInvoker)delegate()
+                {
+                    try { if (zip != null && File.Exists(zip)) File.Delete(zip); } catch { }
+                    btnApplyRuntime.Enabled = true;
+                    if (ok)
+                    {
+                        CheckRuntime();
+                        MessageBox.Show("运行时已补齐。", "完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    else
+                    {
+                        lblStatus.Text = "补齐失败: " + err;
+                        MessageBox.Show("补齐失败: " + err, "失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void ExtractZip(string zip, string targetDir)
+        {
+            using (ZipArchive arch = ZipFile.OpenRead(zip))
+            {
+                foreach (ZipArchiveEntry e in arch.Entries)
+                {
+                    if (string.IsNullOrEmpty(e.Name)) continue;
+                    string dest = Path.Combine(targetDir, e.FullName);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    e.ExtractToFile(dest, true);
+                }
+            }
         }
     }
 
