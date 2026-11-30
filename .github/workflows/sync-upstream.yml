@@ -46,20 +46,26 @@ jobs:
           echo "keep whitelist: $(tr '\n' ' ' < /tmp/keep_tags.txt)"
 
           mkdir -p /tmp/mirror
+          i=0
           while read -r TAG; do
             [ -z "$TAG" ] && continue
+            i=$((i+1))
             REL="upstream-${TAG}"
+            TITLE="移植层 #${i} ${TAG}"
+            NOTES="镜像自 ${UPSTREAM_REPO} ${TAG} 的 victory.exe; 仓库排名 #${i}/${KEEP}(最新在前), 供启动器下载。"
             if gh release view "$REL" -R "${OWN_REPO}" >/dev/null 2>&1; then
-              echo "skip $REL (already mirrored)"
+              # 已存在: 补齐/刷新排名序号
+              gh release edit "$REL" -R "${OWN_REPO}" --title "$TITLE" --notes "$NOTES"
+              echo "annotate $REL -> #${i}"
               continue
             fi
-            echo "mirror ${TAG} -> ${REL}"
+            echo "mirror ${TAG} -> ${REL} (#${i})"
             rm -f /tmp/mirror/victory.exe
             gh release download "$TAG" -R "${UPSTREAM_REPO}" -p victory.exe -D /tmp/mirror
             gh release create "$REL" /tmp/mirror/victory.exe \
               -R "${OWN_REPO}" \
-              --title "移植层 ${TAG}" \
-              --notes "镜像自 ${UPSTREAM_REPO} ${TAG} 的 victory.exe, 供启动器下载。"
+              --title "$TITLE" \
+              --notes "$NOTES"
           done < /tmp/keep_tags.txt
 
       - name: Prune old upstream releases outside whitelist

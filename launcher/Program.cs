@@ -107,7 +107,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.5.0";
+        public const string LauncherTag = "launcher-v1.5.2";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -1489,13 +1489,18 @@ namespace ChaomiLauncher
         private const string RepoReleasesApi = "https://api.github.com/repos/bailu12300/chaomi/releases?per_page=100";
         private const string UpstreamPrefix = "upstream-";
         private const int KeepLocal = 3;
+        private const int RepoKeep = 10;     // 仓库存档上游最新 10 个
+        private const int StableStart = 6;   // 启动器默认只列排名 #6~#10 的次新稳定档
 
         private readonly LauncherConfig cfg;
         private readonly string configPath;
         private List<ReleaseItem> items = new List<ReleaseItem>();
+        private List<ReleaseItem> visible = new List<ReleaseItem>();
+        private bool showAll = false;
 
         private ListBox lstRelease;
         private Button btnRefresh, btnApplyRelease, btnClose;
+        private CheckBox chkShowAll;
         private Label lblStatus;
 
         internal ReleaseForm(LauncherConfig config, string cfgPath)
@@ -1514,7 +1519,7 @@ namespace ChaomiLauncher
         private void BuildUi()
         {
             Label tip = new Label();
-            tip.Text = "版本只从本仓库拉取, 手动下载切换; 本机保留最新 " + KeepLocal + " 个移植层备份可回退。";
+            tip.Text = "版本只从本仓库拉取, 手动下载切换; 默认列次新稳定档 #6~#" + RepoKeep + ", 可勾选查看全部; 本机保留最新 " + KeepLocal + " 个备份。";
             tip.Location = new Point(12, 10);
             tip.Size = new Size(510, 30);
             this.Controls.Add(tip);
@@ -1537,6 +1542,13 @@ namespace ChaomiLauncher
             btnApplyRelease.Size = new Size(120, 28);
             btnApplyRelease.Click += delegate { ApplyRelease(); };
             this.Controls.Add(btnApplyRelease);
+
+            chkShowAll = new CheckBox();
+            chkShowAll.Text = "显示全部 " + RepoKeep + " 个(含最新 #1~#5)";
+            chkShowAll.Location = new Point(244, 254);
+            chkShowAll.Size = new Size(270, 22);
+            chkShowAll.CheckedChanged += delegate { showAll = chkShowAll.Checked; RenderList(); };
+            this.Controls.Add(chkShowAll);
 
             lblStatus = new Label();
             lblStatus.Location = new Point(12, 300);
@@ -1561,18 +1573,33 @@ namespace ChaomiLauncher
                 this.Invoke((MethodInvoker)delegate()
                 {
                     items = loaded;
-                    lstRelease.Items.Clear();
-                    foreach (ReleaseItem r in items)
-                    {
-                        string cur = r.Tag == cfg.UpstreamTag ? "  [当前]" : "";
-                        lstRelease.Items.Add(r.UpTag + "  ·  " + r.Published + cur);
-                    }
-                    lblStatus.Text = items.Count > 0 ? "共 " + items.Count + " 个移植层版本(最新在前)。" : "未查到移植层版本。";
+                    RenderList();
                     btnRefresh.Enabled = true;
                 });
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        private void RenderList()
+        {
+            lstRelease.Items.Clear();
+            visible.Clear();
+            int shown = 0;
+            foreach (ReleaseItem r in items)
+            {
+                if (!showAll && (r.Rank < StableStart || r.Rank > RepoKeep)) continue;
+                visible.Add(r);
+                string cur = r.Tag == cfg.UpstreamTag ? "  [当前]" : "";
+                lstRelease.Items.Add("#" + r.Rank + "  " + r.UpTag + "  ·  " + r.Published + cur);
+                shown++;
+            }
+            if (items.Count == 0)
+                lblStatus.Text = "未查到移植层版本。";
+            else if (showAll)
+                lblStatus.Text = "共 " + items.Count + " 个存档版本(最新在前)。";
+            else
+                lblStatus.Text = "次新稳定档 #" + StableStart + "~#" + RepoKeep + ", 显示 " + shown + " 个; 勾选可查看全部。";
         }
 
         private List<ReleaseItem> FetchUpstreamReleases()
@@ -1590,20 +1617,49 @@ namespace ChaomiLauncher
                 string upTag = tag.Substring(UpstreamPrefix.Length);
                 string pub = i < times.Count ? times[i].Groups[1].Value : "";
                 string url = "https://github.com/bailu12300/chaomi/releases/download/" + tag + "/victory.exe";
-                result.Add(new ReleaseItem(tag, upTag, url, pub));
+                result.Add(new ReleaseItem(tag, upTag, url, pub, ParseVer(upTag)));
             }
+
+            // 按版本号新→旧降序, 排名 #1 = 最新
+            result.Sort((a, b) => CompareVer(a.Ver, b.Ver));
+            for (int i = 0; i < result.Count; i++) result[i].Rank = i + 1;
             return result;
+        }
+
+        // vYYYY.MM.DD.NN -> 4 段整数; 段不足补 0, 容错短 tag
+        private static long[] ParseVer(string upTag)
+        {
+            long[] v = new long[4];
+            string s = upTag.TrimStart('v', 'V');
+            string[] p = s.Split('.');
+            for (int i = 0; i < 4; i++)
+            {
+                long n = 0;
+                if (i < p.Length) long.TryParse(p[i], out n);
+                v[i] = n;
+            }
+            return v;
+        }
+
+        // 降序(新在前): a 比 b 新时 a 排在前
+        private static int CompareVer(long[] a, long[] b)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                if (a[i] != b[i]) return b[i].CompareTo(a[i]);
+            }
+            return 0;
         }
 
         private void ApplyRelease()
         {
             int idx = lstRelease.SelectedIndex;
-            if (idx < 0 || idx >= items.Count)
+            if (idx < 0 || idx >= visible.Count)
             {
                 MessageBox.Show("请先在列表里选择一个版本。", "提示");
                 return;
             }
-            ReleaseItem r = items[idx];
+            ReleaseItem r = visible[idx];
             string dir = cfg.VictoryDir;
             if (!Directory.Exists(dir))
             {
@@ -1675,9 +1731,11 @@ namespace ChaomiLauncher
             public string UpTag;
             public string Url;
             public string Published;
-            public ReleaseItem(string tag, string upTag, string url, string published)
+            public long[] Ver;
+            public int Rank;
+            public ReleaseItem(string tag, string upTag, string url, string published, long[] ver)
             {
-                Tag = tag; UpTag = upTag; Url = url; Published = published;
+                Tag = tag; UpTag = upTag; Url = url; Published = published; Ver = ver; Rank = 0;
             }
         }
     }
