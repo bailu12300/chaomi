@@ -91,6 +91,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ## 文件
 
 - `Program.cs` — 启动器全部源码（WinForms 单文件）。
-- `build.ps1` — 调用系统 `csc.exe` 编译的脚本。
+- `build.ps1` — 调用系统 `csc.exe` 编译的脚本；嵌入 `chaomi.ico` 作为 exe 文件图标与窗口图标。
+- `chaomi.ico` — 多尺寸（16/32/48/256）启动器图标，编译时打入 exe。
+- `make-icon.ps1` — 从 `chaomi-src.png` 源大图重新生成 `chaomi.ico`（源大图不入库）。
 - `bin/` — 编译产物（已被 `.gitignore` 忽略）。
 - `config.ini` — 运行后自动生成的本地配置（不入库）。
