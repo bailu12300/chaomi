@@ -340,6 +340,20 @@ $DataRoot = 'D:\victory-data'            # 缓存与存档
 
 ---
 
+## 图形启动器（ChaomiLauncher）
+
+仓库 `launcher/` 提供一个单文件 WinForms 图形启动器，把上述参数做成界面可选项，依赖 Windows 自带 .NET Framework，免装运行库：
+
+- 游戏 / 移植层目录选择，移植层 exe 下拉切换
+- 显卡自动识别：**RTX 40 / 50 / 60 系及更新开放 DLSS**，其余自动降级 FSR3
+- 分辨率 / 超分档 / 插帧后端与倍数（上限 3×）/ 纹理 70%·80% / 预热勾选 + 独立预热按钮
+- 配置记忆、HAGS 检测、手动版本检查（直连 GitHub Release API，无自建服务器）
+- 内置全套 8GB 低配准入与 CPU 合并开关
+
+详见 [launcher/README.md](launcher/README.md)；编译好的 exe 在 [Release 页面](https://github.com/bailu12300/chaomi/releases) 下载。
+
+---
+
 ## 实测环境
 
 ```

@@ -1,0 +1,9 @@
+# 启动器编译产物与运行配置(二进制走 GitHub Release 分发, 不入库)
+launcher/bin/
+launcher/config.ini
+*.exe
+*.pdb
+*.user
+
+# 测试截图
+launcher/bin/shot*.png
