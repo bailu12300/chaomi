@@ -16,6 +16,7 @@ using System.IO;
 using System.Management;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
@@ -40,7 +41,7 @@ namespace ChaomiLauncher
         public bool FrameGen = true;
         public string FgType = "auto";
         public int FgX = 2;
-        public int TextureRoom = 70;
+        public int TextureRoom = 60;
         public bool Preload = false;
         public int Fps = 30;
 
@@ -103,7 +104,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.1.0";
+        public const string LauncherTag = "launcher-v1.2.0";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -113,9 +114,15 @@ namespace ChaomiLauncher
         private bool dlssCapable;
         private string gpuName = "(未检测到显卡)";
         private bool hagsOn;
+        private string osInfo = "";
+        private string cpuInfo = "";
+        private string memInfo = "";
+        private long vramMiB;
+        private double memGb;
+        private bool mobileGpu;
 
-        private Button btnCheck, btnPack;
-        private Label lblVersion, lblPrivacy;
+        private Button btnCheck, btnPack, btnGamepad;
+        private Label lblVersion, lblPrivacy, lblSys, lblCpuMem, lblReq;
 
         // 路径控件
         private TextBox txtGameDir, txtVictoryDir, txtDataDir, txtCacheDir;
@@ -161,6 +168,30 @@ namespace ChaomiLauncher
             catch { }
             gpuName = nvidia.Length > 0 ? nvidia : (other.Length > 0 ? other : gpuName);
 
+            // 显存: 注册表 QWORD qwMemorySize(字节), 按主显卡名匹配, 否则取最大一块
+            try
+            {
+                RegistryKey clsKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+                if (clsKey != null)
+                {
+                    foreach (string sub in clsKey.GetSubKeyNames())
+                    {
+                        if (!Regex.IsMatch(sub, @"^\d{4}$")) continue;
+                        RegistryKey sk = clsKey.OpenSubKey(sub);
+                        if (sk == null) continue;
+                        string desc = (sk.GetValue("DriverDesc") as string) ?? "";
+                        object qw = sk.GetValue("HardwareInformation.qwMemorySize");
+                        sk.Close();
+                        if (qw == null) continue;
+                        long mib = Convert.ToInt64(qw) / 1024 / 1024;
+                        if (gpuName.IndexOf(desc, StringComparison.OrdinalIgnoreCase) >= 0 || mib > vramMiB) vramMiB = mib;
+                    }
+                    clsKey.Close();
+                }
+            }
+            catch { }
+
+            mobileGpu = IsMobileGpu(gpuName);
             dlssCapable = IsDlssCard(gpuName);
 
             try
@@ -174,6 +205,58 @@ namespace ChaomiLauncher
                 }
             }
             catch { hagsOn = false; }
+
+            CollectSystemInfo();
+        }
+
+        // 系统版本 / CPU / 内存采集(注册表 + WMI)
+        private void CollectSystemInfo()
+        {
+            // OS 版本: 注册表读真实 Build(Environment.OSVersion 在无 manifest 时会回退 6.2)
+            try
+            {
+                RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+                if (k != null)
+                {
+                    string product = (k.GetValue("ProductName") as string) ?? "Windows";
+                    string ver = (k.GetValue("DisplayVersion") as string) ?? "";
+                    string build = (k.GetValue("CurrentBuild") as string) ?? "";
+                    object ubr = k.GetValue("UBR");
+                    string buildFull = build + (ubr != null ? ("." + ubr.ToString()) : "");
+                    string arch = Environment.Is64BitOperatingSystem ? "64位" : "32位";
+                    osInfo = product + " " + ver + " (Build " + buildFull + ", " + arch + ")";
+                    k.Close();
+                }
+            }
+            catch { osInfo = "Windows (版本读取失败)"; }
+
+            // CPU
+            try
+            {
+                ManagementObjectSearcher cs = new ManagementObjectSearcher("SELECT Name,NumberOfCores,NumberOfLogicalProcessors FROM Win32_Processor");
+                foreach (ManagementObject o in cs.Get())
+                {
+                    string name = (o["Name"] as string) ?? "CPU";
+                    object cores = o["NumberOfCores"];
+                    object threads = o["NumberOfLogicalProcessors"];
+                    cpuInfo = name.Trim() + "  " + cores + "核 / " + threads + "线程";
+                    break;
+                }
+            }
+            catch { cpuInfo = "CPU 读取失败"; }
+
+            // 物理内存
+            try
+            {
+                ManagementObjectSearcher ms = new ManagementObjectSearcher("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem");
+                foreach (ManagementObject o in ms.Get())
+                {
+                    memGb = Convert.ToDouble(o["TotalPhysicalMemory"]) / 1024.0 / 1024.0 / 1024.0;
+                    memInfo = "内存 " + Math.Round(memGb, 1) + " GB";
+                    break;
+                }
+            }
+            catch { memInfo = "内存读取失败"; }
         }
 
         // 复刻上游 streamline.rs: RTX 系列号 >=40 才开放 DLSS(超分+帧生成)
@@ -184,6 +267,36 @@ namespace ChaomiLauncher
             if (!m.Success) return false;
             int series = int.Parse(m.Groups[1].Value);
             return series >= 40;
+        }
+
+        // 笔记本 / 移动版显卡(含 Laptop / Mobile / Notebook / MAX-Q 等字样), 一律不支持
+        private static bool IsMobileGpu(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return Regex.IsMatch(name, @"Laptop|Mobile|Notebook|MAX-?Q|移动|笔记本", RegexOptions.IgnoreCase);
+        }
+
+        // 运行准入: 仅台式机、显存 8GB 档及以上、物理内存 32GB 档及以上放行。
+        // 阈值留余量适配系统可用容量(标称 32G 显示约 31.8G, 标称 8G 显示约 8151MiB)。
+        private bool CheckRequirements(out string reason)
+        {
+            reason = "";
+            if (mobileGpu)
+            {
+                reason = "检测到笔记本 / 移动版显卡(" + gpuName + ")。本移植层仅支持台式机显卡, 已拒绝启动。";
+                return false;
+            }
+            if (vramMiB > 0 && vramMiB < 7600)
+            {
+                reason = "显存不足: 检测到 " + vramMiB + " MiB, 需要 8GB 及以上台式机显卡, 已拒绝启动。";
+                return false;
+            }
+            if (memGb > 0 && memGb < 30)
+            {
+                reason = "内存不足: 检测到 " + Math.Round(memGb, 1) + " GB, 需要 32GB 及以上内存, 已拒绝启动。";
+                return false;
+            }
+            return true;
         }
 
         // ---------------------------- UI 搭建 ----------------------------
@@ -226,60 +339,79 @@ namespace ChaomiLauncher
 
             Label lblHw = GroupLabel("硬件检测", y); y += 26;
             lblGpu = SmallLabel("", 12, y); lblGpu.Width = 700; y += 22;
-            lblHags = SmallLabel("", 12, y); lblHags.Width = 700; y += 26;
+            lblHags = SmallLabel("", 12, y); lblHags.Width = 700; y += 22;
+            lblSys = SmallLabel("", 12, y); lblSys.Width = 700; y += 22;
+            lblCpuMem = SmallLabel("", 12, y); lblCpuMem.Width = 400;
+            lblVersion = SmallLabel("", 420, y); lblVersion.Width = 290; lblVersion.ForeColor = Color.DimGray;
+            y += 22;
+            lblReq = SmallLabel("", 12, y); lblReq.Width = 700;
+            y += 26;
 
             Label lblQ = GroupLabel("画质 / 链路", y); y += 26;
 
+            Label labConsole = SmallLabel("主机档位", 12, y + 2); labConsole.Width = 130;
             chkSeriesS = new CheckBox();
-            chkSeriesS.Text = "Series S 档(内部 1280×720, 8GB 推荐)";
-            chkSeriesS.Location = new Point(150, y);
-            chkSeriesS.Width = 320;
+            chkSeriesS.Text = "Series S(内部 1280×720, 8GB 显存推荐)";
+            chkSeriesS.Location = new Point(150, y + 2);
+            chkSeriesS.Width = 360;
             this.Controls.Add(chkSeriesS);
-            y += 28;
+            y += 30;
 
-            cboRes = AddCombo("输出分辨率", 150, y, new string[] { "1440", "1080to1440", "4k" },
-                new string[] { "1440 · 2560×1440", "1080to1440 · 1080p 上采样", "4k · 3840×2160" });
+            cboRes = AddCombo("输出分辨率", 150, y, new string[] { "720", "1440", "1080to1440", "4k" },
+                new string[] {
+                    "720p · 原生 1280×720(负载最低, 低配首选)",
+                    "1440p · 原生 2560×1440",
+                    "1080→1440 · 场景 1080p 上采样到 1440",
+                    "4K · 原生 3840×2160"
+                });
             y += 30;
 
             cboDlss = AddCombo("DLSS 超分", 150, y, new string[] { "off", "performance", "balanced", "quality", "ultraperformance", "dlaa" },
-                new string[] { "off · 关闭", "performance · 性能 0.5×", "balanced · 平衡 0.58×", "quality · 质量 0.667×", "ultraperformance · 超级性能 0.333×", "dlaa · DLAA 原生" });
+                new string[] {
+                    "off · 关闭(走游戏自带 FSR)",
+                    "performance · 性能(内部 0.5×)",
+                    "balanced · 平衡(内部 0.58×)",
+                    "quality · 质量(内部 0.67×)",
+                    "ultraperformance · 超级性能(内部 0.33×)",
+                    "dlaa · DLAA 原生抗锯齿(不放大)"
+                });
             y += 30;
 
+            Label labFg = SmallLabel("帧生成", 12, y); labFg.Width = 130;
             chkFrameGen = new CheckBox();
-            chkFrameGen.Text = "开启帧生成(插帧)";
-            chkFrameGen.Location = new Point(150, y);
-            chkFrameGen.Width = 160;
+            chkFrameGen.Text = "启用插帧";
+            chkFrameGen.Location = new Point(150, y + 2);
+            chkFrameGen.Width = 120;
             chkFrameGen.CheckedChanged += delegate { ApplyLock(); };
             this.Controls.Add(chkFrameGen);
             cboFgType = new ComboBox();
             cboFgType.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboFgType.Location = new Point(320, y);
-            cboFgType.Width = 180;
+            cboFgType.Location = new Point(280, y);
+            cboFgType.Width = 200;
             cboFgType.Items.AddRange(new object[] {
-                new ComboItem("auto", "auto · DLSS 优先,回落 FSR3"),
-                new ComboItem("dlss", "dlss · DLSS FG"),
-                new ComboItem("fsr", "fsr · FSR3")
+                new ComboItem("auto", "后端 auto · DLSS 优先, 回落 FSR3"),
+                new ComboItem("dlss", "后端 dlss · 仅 DLSS FG"),
+                new ComboItem("fsr", "后端 fsr · 仅 FSR3")
             });
             this.Controls.Add(cboFgType);
             cboFgX = new ComboBox();
             cboFgX.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboFgX.Location = new Point(510, y);
+            cboFgX.Location = new Point(490, y);
             cboFgX.Width = 90;
-            cboFgX.Items.AddRange(new object[] { "2×", "3×" });
+            cboFgX.Items.AddRange(new object[] { "2× 插帧", "3× 插帧" });
             this.Controls.Add(cboFgX);
-            SmallLabel("后端 / 倍数", 12, y - 16);
             y += 30;
 
-            cboTexture = AddCombo("纹理显存占比", 150, y, new string[] { "70", "80" },
-                new string[] { "70% · 稳妥(留显存给插帧)", "80% · 纹理更多" });
+            cboTexture = AddCombo("纹理显存占比", 150, y, new string[] { "60", "70", "80" },
+                new string[] { "60% · 8GB 卡默认(最稳)", "70% · 稳妥(留显存给插帧)", "80% · 纹理更饱满" });
             y += 30;
 
             cboFps = AddCombo("渲染帧上限", 150, y, new string[] { "30", "60", "1000" },
-                new string[] { "30 fps", "60 fps", "1000 · 不限" });
-            y += 28;
+                new string[] { "30 fps · 省电稳定", "60 fps · 更流畅", "1000 · 不限速" });
+            y += 30;
 
             chkPreload = new CheckBox();
-            chkPreload.Text = "启动前预热着色器(--preload, 首次/更新驱动后建议勾)";
+            chkPreload.Text = "启动前预热着色器(--preload; 检测到已有缓存会自动跳过, 首次/更新驱动后建议勾)";
             chkPreload.Location = new Point(150, y);
             chkPreload.Width = 500;
             this.Controls.Add(chkPreload);
@@ -289,41 +421,45 @@ namespace ChaomiLauncher
             y += 26;
 
             // 按钮行
-            lblVersion = SmallLabel("版本 " + LauncherTag, 12, y + 8);
-            lblVersion.Width = 130;
-
             btnPreload = new Button();
-            btnPreload.Text = "预热着色器(独立)";
-            btnPreload.Location = new Point(150, y);
-            btnPreload.Width = 120;
+            btnPreload.Text = "预热着色器";
+            btnPreload.Location = new Point(12, y);
+            btnPreload.Width = 108;
             btnPreload.Click += delegate { RunPreload(); };
             this.Controls.Add(btnPreload);
 
             btnCheck = new Button();
             btnCheck.Text = "检查更新";
-            btnCheck.Location = new Point(280, y);
-            btnCheck.Width = 95;
+            btnCheck.Location = new Point(126, y);
+            btnCheck.Width = 84;
             btnCheck.Click += delegate { CheckUpdate(true); };
             this.Controls.Add(btnCheck);
 
             btnPack = new Button();
             btnPack.Text = "打包日志";
-            btnPack.Location = new Point(385, y);
-            btnPack.Width = 95;
+            btnPack.Location = new Point(216, y);
+            btnPack.Width = 84;
             btnPack.Click += delegate { PackLogs(); };
             this.Controls.Add(btnPack);
 
             btnOpenLogs = new Button();
-            btnOpenLogs.Text = "打开日志目录";
-            btnOpenLogs.Location = new Point(490, y);
-            btnOpenLogs.Width = 110;
+            btnOpenLogs.Text = "打开日志";
+            btnOpenLogs.Location = new Point(306, y);
+            btnOpenLogs.Width = 96;
             btnOpenLogs.Click += delegate { OpenLogs(); };
             this.Controls.Add(btnOpenLogs);
 
+            btnGamepad = new Button();
+            btnGamepad.Text = "手柄测试";
+            btnGamepad.Location = new Point(408, y);
+            btnGamepad.Width = 92;
+            btnGamepad.Click += delegate { OpenGamepad(); };
+            this.Controls.Add(btnGamepad);
+
             btnLaunch = new Button();
             btnLaunch.Text = "开始游戏";
-            btnLaunch.Location = new Point(610, y);
-            btnLaunch.Width = 110;
+            btnLaunch.Location = new Point(520, y);
+            btnLaunch.Width = 190;
             btnLaunch.Height = 34;
             btnLaunch.Font = new Font("Microsoft YaHei", 10F, FontStyle.Bold);
             btnLaunch.Click += delegate { LaunchGame(); };
@@ -388,7 +524,8 @@ namespace ChaomiLauncher
                 c.Items.Add(new ComboItem(values[i], disp[i]));
             }
             this.Controls.Add(c);
-            SmallLabel(label, 12, y - 16);
+            Label lab = SmallLabel(label, 12, y - 16);
+            lab.Width = 130;
             return c;
         }
 
@@ -445,8 +582,23 @@ namespace ChaomiLauncher
             SelectCombo(cboFps, cfg.Fps.ToString());
             chkPreload.Checked = cfg.Preload;
 
-            lblGpu.Text = "显卡: " + gpuName + "    DLSS: " + (dlssCapable ? "支持(RTX 40 系及更新)" : "不支持(将自动降级 FSR3)");
+            string vram = vramMiB > 0 ? "  显存 " + vramMiB + " MiB" : "";
+            lblGpu.Text = "显卡: " + gpuName + vram + "    DLSS: " + (dlssCapable ? "支持(RTX 40 系及更新)" : "不支持(将自动降级 FSR3)");
             lblHags.Text = "硬件加速 GPU 计划(HAGS): " + (hagsOn ? "已开启 ✓(帧生成要求)" : "未开启 ✗ 帧生成会失败, 请到 显示设置→显卡 默认图形设置 打开后重启");
+            lblSys.Text = "系统: " + osInfo;
+            lblCpuMem.Text = cpuInfo + "    " + memInfo;
+
+            string reqWhy;
+            if (CheckRequirements(out reqWhy))
+            {
+                lblReq.Text = "运行准入: ✓ 满足(台式机 / 8GB 以上显存 / 32GB 以上内存)";
+                lblReq.ForeColor = Color.DarkGreen;
+            }
+            else
+            {
+                lblReq.Text = "运行准入: ✗ " + reqWhy;
+                lblReq.ForeColor = Color.DarkRed;
+            }
         }
 
         private void ApplyLock()
@@ -513,7 +665,7 @@ namespace ChaomiLauncher
             cfg.FrameGen = chkFrameGen.Checked;
             cfg.FgType = ComboValue(cboFgType);
             cfg.FgX = cboFgX.SelectedIndex == 1 ? 3 : 2;
-            int tr; int.TryParse(ComboValue(cboTexture), out tr); cfg.TextureRoom = tr == 80 ? 80 : 70;
+            int tr; int.TryParse(ComboValue(cboTexture), out tr); cfg.TextureRoom = (tr == 70 || tr == 80) ? tr : 60;
             int fps; int.TryParse(ComboValue(cboFps), out fps); cfg.Fps = fps == 60 || fps == 1000 ? fps : 30;
             cfg.Preload = chkPreload.Checked;
             try { cfg.Save(ConfigPath()); } catch { }
@@ -566,7 +718,7 @@ namespace ChaomiLauncher
             psi.EnvironmentVariables["VICTORY_FIDELITYFX_DIR"] = Path.Combine(cfg.VictoryDir, "fidelityfx");
             psi.EnvironmentVariables["VICTORY_LOG"] = "warn";
             psi.EnvironmentVariables["VICTORY_LOG_FILE"] = Path.Combine(cfg.VictoryDir, "logs", "victory-launcher.log");
-            psi.EnvironmentVariables["VICTORY_DISPLAY_MODE"] = "1920x1080";
+            psi.EnvironmentVariables["VICTORY_DISPLAY_MODE"] = cfg.Res == "720" ? "1280x720" : "1920x1080";
             psi.EnvironmentVariables["VICTORY_DISPLAY_REFRESH"] = "60";
         }
 
@@ -584,7 +736,9 @@ namespace ChaomiLauncher
             List<string> args = new List<string>();
             args.Add("play");
             if (cfg.SeriesS) args.Add("--series-s");
-            args.Add("--res"); args.Add(cfg.Res);
+            // 上游 --res 只认 1440/1080to1440/4k; 原生 720p 用占位档 + NATIVE_SIZE 覆盖输出尺寸
+            string resArg = cfg.Res == "720" ? "1440" : cfg.Res;
+            args.Add("--res"); args.Add(resArg);
             args.Add("--dlss"); args.Add(dlss);
 
             if (fg)
@@ -598,9 +752,11 @@ namespace ChaomiLauncher
             }
 
             args.Add("--fps"); args.Add(cfg.Fps.ToString());
-            if (cfg.Preload) args.Add("--preload");
+            // 已有缓存就不再带 --preload, 避免启动时重复编管线
+            if (cfg.Preload && !CacheReady()) args.Add("--preload");
 
             Dictionary<string, string> sets = LowSpecSets(fg);
+            if (cfg.Res == "720") sets["VICTORY_NATIVE_SIZE"] = "1280x720";
             foreach (KeyValuePair<string, string> kv in sets)
             {
                 args.Add("--set");
@@ -624,6 +780,23 @@ namespace ChaomiLauncher
             string root = Path.GetPathRoot(cfg.GameDir);
             if (string.IsNullOrEmpty(root)) root = Path.GetPathRoot(cfg.VictoryDir);
             return Path.Combine(root, "gta6-victory-cache");
+        }
+
+        // 已有可用着色器/管线缓存: 库文件 host-pipelines.bin 或完成标记 warm-done.txt 存在且非空。
+        // 命中即跳过预热, 避免重复编译; 换驱动/换显卡/清缓存后缓存失效, 会重新预热。
+        private bool CacheReady()
+        {
+            try
+            {
+                string cacheDir = cfg.CacheDir.Length > 0 ? cfg.CacheDir : DefaultCacheDir();
+                string pipeDir = Path.Combine(cacheDir, "shaders", "pipelines");
+                string lib = Path.Combine(pipeDir, "host-pipelines.bin");
+                if (File.Exists(lib) && new FileInfo(lib).Length > 0) return true;
+                string done = Path.Combine(pipeDir, "warm-done.txt");
+                if (File.Exists(done) && new FileInfo(done).Length > 0) return true;
+                return false;
+            }
+            catch { return false; }
         }
 
         private string LogsDir()
@@ -745,6 +918,14 @@ namespace ChaomiLauncher
             RetainLogs();
             if (!ValidatePaths()) return;
 
+            string why;
+            if (!CheckRequirements(out why))
+            {
+                Log("[准入拒绝] " + why);
+                MessageBox.Show(this, why, "不满足运行条件", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             // 清残留实例, 避免重复实例 3 秒内崩
             try
             {
@@ -791,6 +972,12 @@ namespace ChaomiLauncher
             RetainLogs();
             if (!ValidatePaths()) return;
 
+            if (CacheReady())
+            {
+                Log("[跳过预热] 检测到已有可用着色器缓存, 无需重复预热; 如需强制重编请先删除缓存目录下的 shaders\\pipelines。");
+                return;
+            }
+
             Log("=== 独立预热着色器(victory preload) ===");
             string args = "preload \"" + cfg.GameDir + "\"";
             Log(VictoryExePath() + " " + args);
@@ -831,6 +1018,12 @@ namespace ChaomiLauncher
                 Process.Start("explorer.exe", logs);
             }
             catch (Exception ex) { Log("[打开日志目录失败] " + ex.Message); }
+        }
+
+        private void OpenGamepad()
+        {
+            try { new GamepadForm().Show(); }
+            catch (Exception ex) { Log("[手柄测试打开失败] " + ex.Message); }
         }
 
         // 版本检查: 直连 GitHub 公开 Release API, 不依赖自建服务器; 网络失败静默跳过。
@@ -883,6 +1076,230 @@ namespace ChaomiLauncher
                             "检查更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                 });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+    }
+
+    // ---------------------------- XInput 互操作 ----------------------------
+    internal static class XInput
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Gamepad
+        {
+            public ushort wButtons;
+            public byte bLeftTrigger;
+            public byte bRightTrigger;
+            public short sThumbLX, sThumbLY, sThumbRX, sThumbRY;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        public struct State { public uint dwPacketNumber; public Gamepad Gamepad; }
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Vibration { public ushort wLeftMotorSpeed; public ushort wRightMotorSpeed; }
+
+        [DllImport("xinput1_3.dll")]
+        private static extern uint XInputGetState(uint dwUserIndex, ref State pState);
+        [DllImport("xinput1_3.dll")]
+        private static extern uint XInputSetState(uint dwUserIndex, ref Vibration pVibration);
+
+        public const uint Success = 0;
+        public const ushort DPAD_UP = 0x0001, DPAD_DOWN = 0x0002, DPAD_LEFT = 0x0004, DPAD_RIGHT = 0x0008;
+        public const ushort START = 0x0010, BACK = 0x0020, LEFT_THUMB = 0x0040, RIGHT_THUMB = 0x0080;
+        public const ushort LEFT_SHOULDER = 0x0100, RIGHT_SHOULDER = 0x0200;
+        public const ushort A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000;
+
+        public static bool GetState(uint index, out State state)
+        {
+            state = new State();
+            return XInputGetState(index, ref state) == Success;
+        }
+
+        public static void SetVibration(uint index, ushort left, ushort right)
+        {
+            Vibration v = new Vibration();
+            v.wLeftMotorSpeed = left;
+            v.wRightMotorSpeed = right;
+            XInputSetState(index, ref v);
+        }
+    }
+
+    // ---------------------------- 手柄测试窗口 ----------------------------
+    internal class GamepadForm : Form
+    {
+        private ComboBox cboSlot;
+        private Label lblConn;
+        private System.Windows.Forms.Timer timer;
+        private uint slot;
+        private readonly Dictionary<ushort, Button> buttons = new Dictionary<ushort, Button>();
+        private ProgressBar barLT, barRT;
+        private Label valLT, valRT, valLX, valLY, valRX, valRY;
+
+        public GamepadForm()
+        {
+            Text = "手柄功能测试 (XInput)";
+            Width = 640;
+            Height = 600;
+            Font = new Font("Microsoft YaHei", 9F);
+            StartPosition = FormStartPosition.CenterParent;
+            BuildUi();
+
+            timer = new System.Windows.Forms.Timer();
+            timer.Interval = 20;
+            timer.Tick += delegate { Poll(); };
+            timer.Start();
+
+            FormClosing += delegate { XInput.SetVibration(slot, 0, 0); timer.Stop(); };
+        }
+
+        private void BuildUi()
+        {
+            Label l0 = new Label();
+            l0.Text = "手柄序号:"; l0.Location = new Point(12, 16); l0.Width = 70;
+            this.Controls.Add(l0);
+
+            cboSlot = new ComboBox();
+            cboSlot.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboSlot.Location = new Point(86, 12);
+            cboSlot.Width = 120;
+            for (uint i = 0; i < 4; i++) cboSlot.Items.Add("手柄 " + (i + 1));
+            cboSlot.SelectedIndex = 0;
+            cboSlot.SelectedIndexChanged += delegate { slot = (uint)cboSlot.SelectedIndex; };
+            this.Controls.Add(cboSlot);
+
+            lblConn = new Label();
+            lblConn.Location = new Point(220, 16);
+            lblConn.Width = 380;
+            lblConn.ForeColor = Color.DarkRed;
+            this.Controls.Add(lblConn);
+
+            // 按键区: 肩键 / 系统键
+            AddButton(XInput.LEFT_SHOULDER, "LB", 12, 52);
+            AddButton(XInput.RIGHT_SHOULDER, "RB", 84, 52);
+            AddButton(XInput.BACK, "Back", 156, 52);
+            AddButton(XInput.START, "Start", 228, 52);
+            AddButton(XInput.LEFT_THUMB, "LS 按压", 300, 52);
+            AddButton(XInput.RIGHT_THUMB, "RS 按压", 386, 52);
+
+            // 方向键
+            AddButton(XInput.DPAD_UP, "↑", 12, 104);
+            AddButton(XInput.DPAD_DOWN, "↓", 12, 142);
+            AddButton(XInput.DPAD_LEFT, "←", 50, 123);
+            AddButton(XInput.DPAD_RIGHT, "→", 88, 123);
+
+            // ABXY
+            AddButton(XInput.A, "A", 228, 104);
+            AddButton(XInput.B, "B", 300, 104);
+            AddButton(XInput.X, "X", 228, 142);
+            AddButton(XInput.Y, "Y", 300, 142);
+
+            // 扳机
+            Label llt = new Label(); llt.Text = "LT"; llt.Location = new Point(12, 196); llt.Width = 30; this.Controls.Add(llt);
+            barLT = MakeBar(48, 194, 240); valLT = MakeVal(300, 196);
+            Label lrt = new Label(); lrt.Text = "RT"; lrt.Location = new Point(12, 226); lrt.Width = 30; this.Controls.Add(lrt);
+            barRT = MakeBar(48, 224, 240); valRT = MakeVal(300, 226);
+
+            // 摇杆数值
+            Label lj = new Label(); lj.Text = "左摇杆  X:"; lj.Location = new Point(12, 262); lj.Width = 80; this.Controls.Add(lj);
+            valLX = MakeVal(96, 262);
+            Label lj2 = new Label(); lj2.Text = "Y:"; lj2.Location = new Point(190, 262); lj2.Width = 24; this.Controls.Add(lj2);
+            valLY = MakeVal(216, 262);
+
+            Label rj = new Label(); rj.Text = "右摇杆  X:"; rj.Location = new Point(12, 292); rj.Width = 80; this.Controls.Add(rj);
+            valRX = MakeVal(96, 292);
+            Label rj2 = new Label(); rj2.Text = "Y:"; rj2.Location = new Point(190, 292); rj2.Width = 24; this.Controls.Add(rj2);
+            valRY = MakeVal(216, 292);
+
+            // 振动测试
+            Label lv = new Label(); lv.Text = "振动测试:"; lv.Location = new Point(12, 336); lv.Width = 70; this.Controls.Add(lv);
+            Button bvL = new Button(); bvL.Text = "左马达"; bvL.Location = new Point(86, 332); bvL.Width = 90;
+            bvL.Click += delegate { Vibrate(65535, 0); }; this.Controls.Add(bvL);
+            Button bvR = new Button(); bvR.Text = "右马达"; bvR.Location = new Point(184, 332); bvR.Width = 90;
+            bvR.Click += delegate { Vibrate(0, 65535); }; this.Controls.Add(bvR);
+            Button bvBoth = new Button(); bvBoth.Text = "双马达"; bvBoth.Location = new Point(282, 332); bvBoth.Width = 90;
+            bvBoth.Click += delegate { Vibrate(65535, 65535); }; this.Controls.Add(bvBoth);
+            Button bvStop = new Button(); bvStop.Text = "停止振动"; bvStop.Location = new Point(380, 332); bvStop.Width = 90;
+            bvStop.Click += delegate { XInput.SetVibration(slot, 0, 0); }; this.Controls.Add(bvStop);
+
+            Label note = new Label();
+            note.Text = "说明: 仅识别 XInput 兼容手柄(Xbox 手柄、带 XInput 转换器的设备)。PS 手柄请先用 DS4Windows 等工具转为 XInput 再测试。\n推动摇杆、按下按键时对应按钮高亮、数值变化; 振动约 0.8 秒后自动停止。";
+            note.Location = new Point(12, 384);
+            note.Width = 600;
+            note.ForeColor = Color.DimGray;
+            this.Controls.Add(note);
+        }
+
+        private void AddButton(ushort mask, string text, int x, int y)
+        {
+            Button b = new Button();
+            b.Text = text;
+            b.Location = new Point(x, y);
+            b.Width = 68;
+            b.Height = 34;
+            this.Controls.Add(b);
+            buttons[mask] = b;
+        }
+
+        private ProgressBar MakeBar(int x, int y, int w)
+        {
+            ProgressBar p = new ProgressBar();
+            p.Location = new Point(x, y);
+            p.Width = w; p.Height = 16; p.Minimum = 0; p.Maximum = 100;
+            this.Controls.Add(p);
+            return p;
+        }
+
+        private Label MakeVal(int x, int y)
+        {
+            Label l = new Label();
+            l.Location = new Point(x, y);
+            l.Width = 70;
+            this.Controls.Add(l);
+            return l;
+        }
+
+        private static double DeadZone(double v)
+        {
+            return Math.Abs(v) < 0.12 ? 0 : v;
+        }
+
+        private void Poll()
+        {
+            XInput.State st;
+            bool ok = XInput.GetState(slot, out st);
+            lblConn.Text = ok ? "手柄 " + (slot + 1) + " 已连接" : "未检测到 XInput 手柄(序号 " + (slot + 1) + ")";
+            lblConn.ForeColor = ok ? Color.DarkGreen : Color.DarkRed;
+
+            foreach (KeyValuePair<ushort, Button> kv in buttons)
+            {
+                bool down = (st.Gamepad.wButtons & kv.Key) != 0;
+                kv.Value.BackColor = down ? Color.LimeGreen : SystemColors.Control;
+            }
+
+            double lt = st.Gamepad.bLeftTrigger / 255.0;
+            double rt = st.Gamepad.bRightTrigger / 255.0;
+            barLT.Value = (int)(lt * 100);
+            barRT.Value = (int)(rt * 100);
+            valLT.Text = (lt * 100).ToString("0") + "%";
+            valRT.Text = (rt * 100).ToString("0") + "%";
+
+            double lx = DeadZone(st.Gamepad.sThumbLX / 32768.0);
+            double ly = DeadZone(st.Gamepad.sThumbLY / 32768.0);
+            double rx = DeadZone(st.Gamepad.sThumbRX / 32768.0);
+            double ry = DeadZone(st.Gamepad.sThumbRY / 32768.0);
+            valLX.Text = lx.ToString("0.00");
+            valLY.Text = ly.ToString("0.00");
+            valRX.Text = rx.ToString("0.00");
+            valRY.Text = ry.ToString("0.00");
+        }
+
+        private void Vibrate(ushort left, ushort right)
+        {
+            XInput.SetVibration(slot, left, right);
+            Thread t = new Thread(delegate()
+            {
+                Thread.Sleep(800);
+                try { this.Invoke((MethodInvoker)delegate { XInput.SetVibration(slot, 0, 0); }); } catch { }
             });
             t.IsBackground = true;
             t.Start();
