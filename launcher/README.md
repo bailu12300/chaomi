@@ -8,11 +8,14 @@ GTA6 Xbox 版 · VIctory 转译层的图形化启动器。单文件 WinForms 程
 
 - **目录选择**：游戏目录（含 `game_scarlett_master.exe`）、移植层目录（含 `victory.exe`）均可浏览选择；移植层程序自动扫描目录下 `*.exe` 下拉切换（`victory.exe` / `victory-zone.exe`）。数据目录留空默认移植层 `data`；**预热缓存留空默认取游戏目录同盘的 `gta6-victory-cache`**，避免占用系统盘，可手动改到其他盘。
 - **显卡识别与 DLSS 资格**：自动读取显卡型号。**仅 RTX 40 / 50 / 60 系及更新的 N 卡开放 DLSS**；其余显卡（AMD、Intel、RTX 20/30 系等）启动器自动把超分置 `off`、插帧后端强制 `fsr`（FSR3），界面同步锁定并给出提示。
-- **分辨率选择**：`1440`（2560×1440）/ `1080to1440`（1080p 上采样，8GB 推荐）/ `4k`。
+- **分辨率选择**：`720`（原生 1280×720，负载最低，低配首选）/ `1440`（2560×1440）/ `1080to1440`（1080p 上采样，8GB 推荐）/ `4k`。
 - **超分档位**：`off` / `performance`(0.5×) / `balanced`(0.58×) / `quality`(0.667×) / `ultraperformance`(0.333×) / `dlaa`。
 - **帧生成（插帧）**：可开关；后端 `auto`（DLSS FG 优先，回落 FSR3）/ `dlss` / `fsr`；倍数 **2× / 3×（上限 3×）**。
-- **纹理显存占比**：`70%`（稳妥，留显存给插帧）/ `80%`（纹理更多）两档。
-- **着色器预热**：启动前勾选 `--preload`；也可点「预热着色器(独立)」单独跑 `victory preload <游戏目录>`，不进入游戏。
+- **运行准入（不满足直接拒绝启动）**：仅支持**台式机显卡**（笔记本 / 移动版 GPU 一律拒绝）；**显存 8GB 及以上**；**物理内存 32GB 及以上**。不满足时弹窗说明原因并退出启动，不拉起游戏。硬件检测区实时显示准入结论（达标绿色 / 不达标红色）。
+- **纹理显存占比**：`60%`（8GB 卡默认，最稳）/ `70%`（稳妥，留显存给插帧）/ `80%`（纹理更饱满）三档。
+- **着色器预热（带缓存检测）**：启动前勾选 `--preload`；也可点「预热着色器」单独跑 `victory preload <游戏目录>`，不进入游戏。预热前先检查缓存目录 `shaders\pipelines` 下是否已有 `host-pipelines.bin` 或非空 `warm-done.txt`；**命中已有缓存就自动跳过预热**，避免重复编译；换驱动 / 换显卡 / 清缓存后缓存失效才会重新预热。
+- **系统与硬件检测**：自动读取操作系统版本 / Build / 位数、CPU 型号与核心线程数、物理内存容量，连同显卡、HAGS 状态一并显示在「硬件检测」区。
+- **手柄功能测试（XInput）**：点「手柄测试」打开独立面板，枚举 4 个 XInput 手柄序号；实时反馈摇杆 X/Y、左右扳机行程、A/B/X/Y、方向键、LB/RB、Back/Start、左右摇杆按压的按下高亮，并提供左 / 右 / 双马达振动测试与停止。仅识别 XInput 兼容设备（Xbox 手柄、走 XInput 转换器的设备）；PS 手柄需先用 DS4Windows 等工具转为 XInput。
 - **配置记忆**：上次选择写入 exe 同目录 `config.ini`，下次打开自动回填。
 - **HAGS 检测**：读取注册表判断硬件加速 GPU 计划是否开启；未开启时提示（帧生成要求 HAGS）。
 - **版本检查（手动）**：点「检查更新」才联网，直连 GitHub 公开 Release API，**不依赖自建服务器**；网络不可达或查不到启动器发布时静默跳过，不阻塞启动。只认 `launcher-v` 前缀的 tag，避免把仓库里其他旧 Release 误判为启动器更新。
@@ -25,14 +28,14 @@ GTA6 Xbox 版 · VIctory 转译层的图形化启动器。单文件 WinForms 程
 | 界面项 | 命令行参数 / 环境变量 |
 | --- | --- |
 | Series S 档 | `--series-s`（不勾为 Series X） |
-| 输出分辨率 | `--res 1440 \| 1080to1440 \| 4k` |
+| 输出分辨率 | `--res 1440 \| 1080to1440 \| 4k`；选 `720` 时以 `--res 1440` 占位并加 `--set VICTORY_NATIVE_SIZE=1280x720`，显示模式同步 `1280x720` |
 | DLSS 超分 | `--dlss off\|dlaa\|quality\|balanced\|performance\|ultraperformance` |
 | 帧生成开关 | 开：`--framegen <2\|3>`；关：`--no-framegen-ready` |
 | 插帧后端 | `--fg-type auto\|dlss\|fsr` |
 | 渲染帧上限 | `--fps 30\|60\|1000` |
-| 启动前预热 | `--preload` |
-| 独立预热 | `victory preload "<游戏目录>"` |
-| 纹理显存占比 | `--set VICTORY_TEXTURE_ROOM_PERCENT=70\|80` |
+| 启动前预热 | `--preload`（检测到已有 `shaders\pipelines` 缓存则不带该参数） |
+| 独立预热 | `victory preload "<游戏目录>"`（已有缓存则跳过） |
+| 纹理显存占比 | `--set VICTORY_TEXTURE_ROOM_PERCENT=60\|70\|80` |
 
 启动器同时内置一套 8GB 低配准入 + CPU 侧合并开关（见下表），通过 `--set` 传给移植层；插帧开启时 `VICTORY_THIN=1`，关闭时 `0`。
 
