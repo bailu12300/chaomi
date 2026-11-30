@@ -47,12 +47,12 @@ GTA6 Xbox 版 · VIctory 转译层的图形化启动器。单文件 WinForms 程
 
 | 环境变量 | 值 | 作用 |
 | --- | --- | --- |
-| `VICTORY_MEMORY_CARD_MB` | 1536 | 显存预算卡线 |
-| `VICTORY_CARD_BUFFERS_MB` | 1536 | 缓冲预算 |
+| `VICTORY_MEMORY_CARD_MB` | 2048 | arena 拷贝留显存上限（上游默认 4096，8G 卡折中） |
+| `VICTORY_CARD_BUFFERS_MB` | 1024 | 缓冲留显存上限（上游 ≤12G 预算默认 512，折中） |
 | `VICTORY_LEVELS_ON_DEMAND` | 0 | 关卡资源按需 |
-| `VICTORY_CARD_ROOM_FOR_TARGETS_MB` | 1536 | 目标留量 |
+| `VICTORY_CARD_ROOM_FOR_TARGETS_MB` | 2560 | 渲染目标留量（上游 8G 卡默认 2560） |
 | `VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS` | 8000 | 留量收敛时间 |
-| `VICTORY_JOIN_PARTS` | 1 | 零件合并 |
+| `VICTORY_JOIN_PARTS` | 8 | 相邻提交合并（上游基线 8） |
 | `VICTORY_TEXTURE_SOFT_MB` | 3000 | 纹理软上限 |
 | `VICTORY_COMPILE_MEMORY` | 0 | 编译内存约束 |
 | `VICTORY_SLOT_EVICT` | 1 | 槽位回收 |
@@ -64,9 +64,11 @@ GTA6 Xbox 版 · VIctory 转译层的图形化启动器。单文件 WinForms 程
 | `VICTORY_EFFICIENCY_MODE` | 1 | 效率模式 |
 | `VICTORY_WIDE_MERGE` | 1 | 宽合并 |
 | `VICTORY_LAZY_VIEWS` | 1 | 延迟视图 |
-| `VICTORY_PIPELINE_WORKERS` | 2 | 管线并发 |
+| `VICTORY_PIPELINE_WORKERS` | 不写死 | 管线编译并发交层按物理内存自动取（≤32G clamp 2~8） |
 | `VICTORY_MEMORY_FLOOR_MB` | 2048 | 内存地板 |
 | `VICTORY_ALLOCATOR_TRIM` | 1 | 分配器回收 |
+
+> 720p（1280×720）下选 `ultraperformance` 内部 0.33× 低于 DLSS 最小渲染尺寸（层内返回 0×0），启动器会自动降到 `performance`（0.5×）。
 
 运行目录类环境变量（`VICTORY_HOME` / `VICTORY_DATA_DIR` / `VICTORY_CACHE_DIR` / `VICTORY_STREAMLINE_DIR` / `VICTORY_FIDELITYFX_DIR` / `VICTORY_LOG_FILE` / `VICTORY_DISPLAY_MODE` / `VICTORY_DISPLAY_REFRESH`）由启动器按所选目录自动拼装。
 

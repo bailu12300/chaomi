@@ -196,6 +196,8 @@ Xbox 统一内存按带宽分**高速区（GPU-optimal）**和**低速区（stan
 | CPU 合并 | `GPU_DETILE=1`、`INDIRECT_MERGE=1`、`EFFICIENCY_MODE=1`、`WIDE_MERGE=1`、`LAZY_VIEWS=1` | 减少 CPU 侧副本与提交开销 |
 | 其他 | `CARD_ROOM_FOR_TARGETS_MB=1536`、`JOIN_PARTS=1`、`LEVELS_ON_DEMAND=0`、`BVH_MISS=1` | 渲染目标预留、零件合并、按需关卡关闭 |
 
+> 上表为旧 `scripts/` 启动脚本的历史留档；当前图形启动器（v1.5.4 起）实际下发的低配数值已对照上游默认值重新核定，以 [`launcher/README.md`](launcher/README.md) 参数表为准。
+
 ---
 
 ## 自编译基线踩坑
