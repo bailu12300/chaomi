@@ -120,7 +120,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.6.3";
+        public const string LauncherTag = "launcher-v1.7.0";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -1807,21 +1807,20 @@ namespace ChaomiLauncher
     // ---------------------------- 移植层版本窗口(独立入口) ----------------------------
     internal class ReleaseForm : Form
     {
+        // 静态清单: Actions 定时生成提交仓库, 启动器走 raw/Pages 匿名静态资源, 绕开匿名 GitHub API 限流(403)。
+        private const string ManifestRaw = "https://raw.githubusercontent.com/bailu12300/chaomi/main/docs/port-releases.json";
+        private const string ManifestPages = "https://bailu12300.github.io/chaomi/port-releases.json";
         private const string RepoReleasesApi = "https://api.github.com/repos/bailu12300/chaomi/releases?per_page=100";
         private const string UpstreamPrefix = "upstream-";
         private const int KeepLocal = 3;
-        private const int RepoKeep = 10;     // 仓库存档上游最新 10 个
-        private const int StableStart = 6;   // 启动器默认只列排名 #6~#10 的次新稳定档
 
         private readonly LauncherConfig cfg;
         private readonly string configPath;
         private List<ReleaseItem> items = new List<ReleaseItem>();
         private List<ReleaseItem> visible = new List<ReleaseItem>();
-        private bool showAll = false;
 
         private ListBox lstRelease;
         private Button btnRefresh, btnApplyRelease, btnClose;
-        private CheckBox chkShowAll;
         private Label lblStatus;
 
         internal ReleaseForm(LauncherConfig config, string cfgPath)
@@ -1841,7 +1840,7 @@ namespace ChaomiLauncher
         private void BuildUi()
         {
             Label tip = new Label();
-            tip.Text = "版本只从本仓库拉取, 手动下载切换; 默认列次新稳定档 #6~#" + RepoKeep + ", 可勾选查看全部; 本机保留最新 " + KeepLocal + " 个备份。";
+            tip.Text = "榜单前三移植层 + 本人仓镜像; 仅可切换条目支持下载替换, 本机保留最新 " + KeepLocal + " 个备份。";
             tip.Location = new Point(12, 10);
             tip.Size = new Size(510, 30);
             this.Controls.Add(tip);
@@ -1849,6 +1848,7 @@ namespace ChaomiLauncher
             lstRelease = new ListBox();
             lstRelease.Location = new Point(12, 46);
             lstRelease.Size = new Size(510, 190);
+            lstRelease.SelectedIndexChanged += delegate { UpdateApplyButton(); };
             this.Controls.Add(lstRelease);
 
             btnRefresh = new Button();
@@ -1862,15 +1862,9 @@ namespace ChaomiLauncher
             btnApplyRelease.Text = "下载并切换";
             btnApplyRelease.Location = new Point(112, 250);
             btnApplyRelease.Size = new Size(120, 28);
+            btnApplyRelease.Enabled = false;
             btnApplyRelease.Click += delegate { ApplyRelease(); };
             this.Controls.Add(btnApplyRelease);
-
-            chkShowAll = new CheckBox();
-            chkShowAll.Text = "显示全部 " + RepoKeep + " 个(含最新 #1~#5)";
-            chkShowAll.Location = new Point(244, 254);
-            chkShowAll.Size = new Size(270, 22);
-            chkShowAll.CheckedChanged += delegate { showAll = chkShowAll.Checked; RenderList(); };
-            this.Controls.Add(chkShowAll);
 
             lblStatus = new Label();
             lblStatus.Location = new Point(12, 300);
@@ -1891,7 +1885,7 @@ namespace ChaomiLauncher
             btnRefresh.Enabled = false;
             Thread t = new Thread(delegate()
             {
-                List<ReleaseItem> loaded = FetchUpstreamReleases();
+                List<ReleaseItem> loaded = FetchReleases();
                 this.Invoke((MethodInvoker)delegate()
                 {
                     items = loaded;
@@ -1907,24 +1901,85 @@ namespace ChaomiLauncher
         {
             lstRelease.Items.Clear();
             visible.Clear();
-            int shown = 0;
             foreach (ReleaseItem r in items)
             {
-                if (!showAll && (r.Rank < StableStart || r.Rank > RepoKeep)) continue;
                 visible.Add(r);
-                string cur = r.Tag == cfg.UpstreamTag ? "  [当前]" : "";
-                lstRelease.Items.Add("#" + r.Rank + "  " + r.UpTag + "  ·  " + r.Published + cur);
-                shown++;
+                string cur = r.Tag == cfg.UpstreamTag && r.Tag.Length > 0 ? "  [当前]" : "";
+                string badge = r.Switchable ? "" : "  [暂不可切]";
+                string up = r.IsUpstream ? "  · 上游" : "";
+                string score = r.Score > 0 ? "  ·  " + r.Score.ToString("0.0") + "%" : "";
+                string vendor = r.Vendor.Length > 0 ? " [" + r.Vendor + "]" : "";
+                string rank = r.Rank > 0 ? "#" + r.Rank + "  " : "";
+                string name = r.Name.Length > 0 ? r.Name + "  " : "";
+                lstRelease.Items.Add(rank + vendor + " " + name + r.UpTag + score + up + badge + cur);
             }
             if (items.Count == 0)
-                lblStatus.Text = "未查到移植层版本。";
-            else if (showAll)
-                lblStatus.Text = "共 " + items.Count + " 个存档版本(最新在前)。";
+                lblStatus.Text = "未查到移植层版本(可能网络受限, 请稍后刷新)。";
             else
-                lblStatus.Text = "次新稳定档 #" + StableStart + "~#" + RepoKeep + ", 显示 " + shown + " 个; 勾选可查看全部。";
+                lblStatus.Text = "共 " + items.Count + " 个版本; 仅可切换条目支持下载替换。";
+            UpdateApplyButton();
         }
 
-        private List<ReleaseItem> FetchUpstreamReleases()
+        // 数据源: 先静态清单(绕匿名 API 限流), 失败兜底本人仓匿名 API。
+        private List<ReleaseItem> FetchReleases()
+        {
+            string body = NetHelp.HttpGetBody(ManifestRaw);
+            if (body == null) body = NetHelp.HttpGetBody(ManifestPages);
+            List<ReleaseItem> list = ParseManifest(body);
+            if (list.Count > 0) return list;
+            return FetchUpstreamFallback();
+        }
+
+        private static List<ReleaseItem> ParseManifest(string body)
+        {
+            List<ReleaseItem> list = new List<ReleaseItem>();
+            if (body == null) return list;
+            Match arr = Regex.Match(body, "\"releases\"\\s*:\\s*\\[(.*)\\]", RegexOptions.Singleline);
+            if (!arr.Success) return list;
+            MatchCollection objs = Regex.Matches(arr.Groups[1].Value, "\\{[^{}]*\\}", RegexOptions.Singleline);
+            foreach (Match om in objs)
+            {
+                string o = om.Value;
+                string upTag = JStr(o, "upstreamTag");
+                if (upTag.Length == 0) continue;
+                ReleaseItem r = new ReleaseItem();
+                r.UpTag = upTag;
+                r.Tag = JStr(o, "mirrorTag");
+                r.Url = JStr(o, "url");
+                r.Name = JStr(o, "name");
+                r.Source = JStr(o, "source");
+                r.Vendor = JStr(o, "vendor");
+                r.Kind = JStr(o, "kind");
+                r.Note = JStr(o, "note");
+                int rank; int.TryParse(JStr(o, "rank"), out rank); r.Rank = rank;
+                double score; double.TryParse(JStr(o, "score"), out score); r.Score = score;
+                r.Switchable = JBool(o, "switchable");
+                r.IsUpstream = JBool(o, "upstream");
+                r.Ver = ParseVer(upTag);
+                list.Add(r);
+            }
+            list.Sort((a, b) =>
+            {
+                if (a.Rank != b.Rank) return a.Rank.CompareTo(b.Rank);
+                return CompareVer(a.Ver, b.Ver);
+            });
+            return list;
+        }
+
+        private static string JStr(string obj, string key)
+        {
+            Match m = Regex.Match(obj, "\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        private static bool JBool(string obj, string key)
+        {
+            Match m = Regex.Match(obj, "\"" + key + "\"\\s*:\\s*(true|false)");
+            return m.Success && m.Groups[1].Value == "true";
+        }
+
+        // 兜底: 清单不可用时, 回退本人仓匿名 API 解析 upstream-* 镜像(可能被 403 限流)。
+        private List<ReleaseItem> FetchUpstreamFallback()
         {
             List<ReleaseItem> result = new List<ReleaseItem>();
             string body = NetHelp.HttpGetBody(RepoReleasesApi);
@@ -1939,10 +1994,13 @@ namespace ChaomiLauncher
                 string upTag = tag.Substring(UpstreamPrefix.Length);
                 string pub = i < times.Count ? times[i].Groups[1].Value : "";
                 string url = "https://github.com/bailu12300/chaomi/releases/download/" + tag + "/victory.exe";
-                result.Add(new ReleaseItem(tag, upTag, url, pub, ParseVer(upTag)));
+                ReleaseItem r = new ReleaseItem();
+                r.Tag = tag; r.UpTag = upTag; r.Url = url; r.Published = pub; r.Ver = ParseVer(upTag);
+                r.Source = "nvidia"; r.Name = "VIctory-NVIDIA"; r.Vendor = "NVIDIA";
+                r.Kind = "exe"; r.Switchable = true; r.IsUpstream = true; r.Rank = 0;
+                result.Add(r);
             }
 
-            // 按版本号新→旧降序, 排名 #1 = 最新
             result.Sort((a, b) => CompareVer(a.Ver, b.Ver));
             for (int i = 0; i < result.Count; i++) result[i].Rank = i + 1;
             return result;
@@ -1973,6 +2031,19 @@ namespace ChaomiLauncher
             return 0;
         }
 
+        private void UpdateApplyButton()
+        {
+            int idx = lstRelease.SelectedIndex;
+            if (idx < 0 || idx >= visible.Count)
+            {
+                btnApplyRelease.Enabled = false;
+                return;
+            }
+            ReleaseItem r = visible[idx];
+            btnApplyRelease.Enabled = r.Switchable;
+            if (!r.Switchable && r.Note.Length > 0) lblStatus.Text = r.Note;
+        }
+
         private void ApplyRelease()
         {
             int idx = lstRelease.SelectedIndex;
@@ -1982,6 +2053,16 @@ namespace ChaomiLauncher
                 return;
             }
             ReleaseItem r = visible[idx];
+            if (!r.Switchable)
+            {
+                MessageBox.Show(r.Note.Length > 0 ? r.Note : "该版本暂不支持切换。", "暂不可切换", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (r.Kind != "exe")
+            {
+                MessageBox.Show("该包类型(" + r.Kind + ")暂不支持直接切换。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             string dir = cfg.VictoryDir;
             if (!Directory.Exists(dir))
             {
@@ -2050,16 +2131,20 @@ namespace ChaomiLauncher
 
         private class ReleaseItem
         {
-            public string Tag;
-            public string UpTag;
-            public string Url;
-            public string Published;
-            public long[] Ver;
-            public int Rank;
-            public ReleaseItem(string tag, string upTag, string url, string published, long[] ver)
-            {
-                Tag = tag; UpTag = upTag; Url = url; Published = published; Ver = ver; Rank = 0;
-            }
+            public string Tag = "";          // 本人仓镜像 tag
+            public string UpTag = "";
+            public string Url = "";
+            public string Published = "";
+            public long[] Ver = new long[4];
+            public int Rank;                  // 榜单名次 1/2/3; 兜底 API 为本地序号
+            public string Source = "";
+            public string Name = "";
+            public double Score;
+            public string Vendor = "";
+            public string Kind = "exe";
+            public bool Switchable;
+            public bool IsUpstream;
+            public string Note = "";
         }
     }
 

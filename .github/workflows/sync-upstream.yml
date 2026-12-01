@@ -89,3 +89,19 @@ jobs:
             gh release delete "$REL" -R "${OWN_REPO}" --yes
           done
           echo "upstream releases kept: ${kept}"
+
+      - name: Generate port releases manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          node scripts/gen-port-manifest.js
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/port-releases.json
+          if git diff --cached --quiet; then
+            echo "manifest unchanged"
+          else
+            git commit -m "chore: refresh port-releases manifest"
+            git push
+          fi
