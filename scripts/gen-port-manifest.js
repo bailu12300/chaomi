@@ -1,20 +1,23 @@
-// 生成 docs/port-releases.json: PortWatch The race 榜前三移植层清单, 供启动器绕开匿名 GitHub API 限流。
-// 稳妥分阶段: 仅 nvidia 单 exe 镜像到本人仓可切换; foxhound/amd 仅列来源与评分, 暂不提供切换。
+// 生成 docs/port-releases.json: PortWatch The race 榜移植层清单, 供启动器绕开匿名 GitHub API 限流。
+// 筛选策略:
+//   1. 以评测站榜单顺序为准(lab.score 降序, 同分按 testers 降序);
+//   2. 逐条校验公开可达且有正式 Release, 无 Release 的跳过, 向后递归补齐;
+//   3. 标注是否带 NVIDIA 标签(byVendor.NVIDIA.reports > 0)及 N/AMD 报告数;
+//   4. 只收录前 MIN_KEEP 个合格仓库, 每仓取近 KEEP_PER_REPO 个版本。
+// 可用判定不在本脚本写死: 启动器按 N 标签 + 包型(单 exe)自行推导; zip 覆盖包/整包暂不支持直接切换。
 // 用法: node scripts/gen-port-manifest.js  (CI 内由 GITHUB_TOKEN 认证; 本地可先 gh auth token 注入)
 
 const fs = require('fs');
 const path = require('path');
 
 const OWN_REPO = 'bailu12300/chaomi';
-const KEEP_PER_REPO = 3;
+const KEEP_PER_REPO = 3;   // 每仓保留最近 3 个版本
+const MIN_KEEP = 3;        // 目标收录合格仓库数, 不足则向后递归
 const COMMUNITY = 'https://portwatch-vi.xyz/data/community.json';
 const OUT = path.join(__dirname, '..', 'docs', 'port-releases.json');
 
-const SOURCES = [
-  { rank: 3, source: 'nvidia', repo: 'trustno1-coder/VIctory-NVIDIA', name: 'VIctory-NVIDIA', vendor: 'NVIDIA', kind: 'exe', switchable: true, upstream: true, mirrorPrefix: 'upstream-', note: 'N 卡单 exe, 与现有上游镜像一致, 可直接替换' },
-  { rank: 2, source: 'foxhound', repo: 'readmet3xt-lab/foxhound', name: 'foxhound', vendor: 'NVIDIA/AMD', kind: 'zip', switchable: false, upstream: false, mirrorPrefix: '', note: '覆盖包, 壳程序启动方式待验证, 暂不提供切换' },
-  { rank: 1, source: 'amd', repo: 'eikkapine/victory-amd', name: 'Eikkapine AMD Build', vendor: 'AMD', kind: 'zip', switchable: false, upstream: false, mirrorPrefix: '', note: 'AMD 专用, 本机 N 卡不可切换' }
-];
+// 现有本人仓镜像的上游仓: 单 exe 资产走本人仓镜像直链(可回滚), 其余指向上游 Release 页。
+const MIRROR = { 'trustno1-coder/VIctory-NVIDIA': 'upstream-' };
 
 function headers() {
   const h = { Accept: 'application/vnd.github+json', 'User-Agent': 'chaomi-manifest' };
@@ -28,70 +31,93 @@ async function getJson(url) {
   return resp.json();
 }
 
-async function loadScoreMap() {
-  const map = {};
+// 返回该仓最近 KEEP_PER_REPO 个 release; 不存在/私有/无正式 Release 时返回 null。
+async function listReleases(repo) {
   try {
-    const data = await getJson(COMMUNITY);
-    const builds = data.builds || {};
-    for (const e of Object.values(builds)) {
-      if (e && e.repo) map[e.repo] = e.lab && typeof e.lab.score === 'number' ? e.lab.score : null;
-    }
-  } catch (ex) {
-    console.warn('community.json 拉取失败, 评分留空: ' + ex.message);
+    const rels = await getJson(`https://api.github.com/repos/${repo}/releases?per_page=${KEEP_PER_REPO}`);
+    if (!Array.isArray(rels) || rels.length === 0) return null;
+    return rels;
+  } catch {
+    return null;
   }
-  return map;
+}
+
+function kindOf(assetName) {
+  return /\.exe$/i.test(assetName || '') ? 'exe' : 'zip';
+}
+
+function vendorTag(nv, av) {
+  const parts = [];
+  if (nv > 0) parts.push('NVIDIA');
+  if (av > 0) parts.push('AMD');
+  return parts.join('/') || '—';
 }
 
 async function main() {
-  const scoreMap = await loadScoreMap();
-  const releases = [];
+  const data = await getJson(COMMUNITY);
+  const builds = Object.values(data.builds || {});
 
-  for (const src of SOURCES) {
-    let list = [];
-    try {
-      list = await getJson(`https://api.github.com/repos/${src.repo}/releases?per_page=${KEEP_PER_REPO}`);
-    } catch (ex) {
-      console.warn(`跳过 ${src.repo}: ${ex.message}`);
+  // 仅保留有公开仓库标识、仍在 testing 的条目; 榜单顺序: 评分降序, 同分测试者降序。
+  const entries = builds
+    .filter((b) => b && b.repo && (b.status ?? 'testing') === 'testing')
+    .sort((a, b) => ((b.lab && b.lab.score) || 0) - ((a.lab && a.lab.score) || 0) || (b.testers || 0) - (a.testers || 0));
+
+  const releases = [];
+  let picked = 0;
+
+  for (const e of entries) {
+    if (picked >= MIN_KEEP) break;
+    const rels = await listReleases(e.repo);
+    if (!rels) {
+      console.warn(`跳过 ${e.repo}: 无公开仓库或无正式 Release`);
       continue;
     }
-    for (const rel of list.slice(0, KEEP_PER_REPO)) {
+
+    const nv = (e.byVendor && e.byVendor.NVIDIA && e.byVendor.NVIDIA.reports) || 0;
+    const av = (e.byVendor && e.byVendor.AMD && e.byVendor.AMD.reports) || 0;
+    const nTag = nv > 0;
+    const mirrorPrefix = MIRROR[e.repo] || '';
+
+    for (const rel of rels.slice(0, KEEP_PER_REPO)) {
       const asset = rel.assets && rel.assets[0] ? rel.assets[0] : null;
       const assetName = asset ? asset.name : '';
+      const kind = kindOf(assetName);
       let mirrorTag = '';
       let url;
-      if (src.switchable && src.mirrorPrefix) {
-        mirrorTag = src.mirrorPrefix + rel.tag_name;
+      if (mirrorPrefix) {
+        mirrorTag = mirrorPrefix + rel.tag_name;
         url = `https://github.com/${OWN_REPO}/releases/download/${mirrorTag}/${assetName}`;
       } else {
-        url = `https://github.com/${src.repo}/releases/tag/${rel.tag_name}`;
+        url = `https://github.com/${e.repo}/releases/tag/${rel.tag_name}`;
       }
       releases.push({
-        rank: src.rank,
-        source: src.source,
-        repo: src.repo,
-        name: src.name,
+        rank: picked + 1,
+        repo: e.repo,
+        name: e.name || e.repo,
         upstreamTag: rel.tag_name,
         mirrorTag,
-        score: scoreMap[src.repo] != null ? scoreMap[src.repo] : 0,
-        vendor: src.vendor,
-        kind: src.kind,
+        score: (e.lab && typeof e.lab.score === 'number') ? e.lab.score : 0,
+        nTag,
+        nReports: nv,
+        aReports: av,
+        vendor: vendorTag(nv, av),
+        kind,
         asset: assetName,
         url,
-        switchable: src.switchable,
-        upstream: src.upstream,
-        note: src.note
+        upstream: Boolean(mirrorPrefix)
       });
     }
+    picked++;
   }
 
   const manifest = {
     updated: new Date().toISOString().slice(0, 10),
-    note: 'PortWatch The race 榜前三移植层清单。由 Actions 定时重新生成; 启动器读取本文件绕开匿名 GitHub API 限流。switchable=false 的条目仅展示来源与评分, 不提供一键切换。',
+    note: 'PortWatch The race 榜移植层清单, 由 Actions 定时重新生成; 启动器读取本文件绕开匿名 GitHub API 限流。可用判定: 带 NVIDIA 标签且为单 exe; zip 覆盖包/整包暂不支持直接切换。',
     releases
   };
 
   fs.writeFileSync(OUT, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  console.log('manifest written: ' + OUT + ' (' + releases.length + ' releases)');
+  console.log(`manifest written: ${OUT} (${picked} repos, ${releases.length} releases)`);
 }
 
 main().catch((ex) => { console.error(ex); process.exit(1); });

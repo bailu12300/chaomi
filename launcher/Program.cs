@@ -120,7 +120,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v26.1201";
+        public const string LauncherTag = "launcher-v26.1201.001";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -1514,8 +1514,8 @@ namespace ChaomiLauncher
             catch (Exception ex) { Log("[DLSS/FSR 运行时打开失败] " + ex.Message); }
         }
 
-        // 版本规范: launcher-vYY.MMDD(如 v26.1201 = 2026-12-01, v26.0101 = 2026-01-01)。
-        // 剥掉 launcher- 与前导 v, 按 '.' 分段填两段可比较序值: [年份后两位, 月日 MMDD]。
+        // 版本规范: launcher-vYY.MMDD.xxx(如 v26.1201 = 2026-12-01, v26.1201.001 = 同日第 1 个构建, v26.0101 = 2026-01-01)。
+        // 剥掉 launcher- 与前导 v, 按 '.' 分段填序值: [年份后两位, 月日 MMDD, 同日序号]。
         private static long[] ParseLauncherTag(string tag)
         {
             long[] v = new long[4];
@@ -1533,12 +1533,12 @@ namespace ChaomiLauncher
             return v;
         }
 
-        // remote 是否比 local 更新: 按 年份 / 月日 逐段比较, 不用字符串相等, 避免同包反复被判为新版
+        // remote 是否比 local 更新: 按 年份 / 月日 / 同日序号 逐段比较, 不用字符串相等, 避免同包反复被判为新版
         private static bool IsNewer(string remoteTag, string localTag)
         {
             long[] a = ParseLauncherTag(remoteTag);
             long[] b = ParseLauncherTag(localTag);
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < 3; i++)
             {
                 if (a[i] != b[i]) return a[i] > b[i];
             }
@@ -1902,22 +1902,28 @@ namespace ChaomiLauncher
         {
             lstRelease.Items.Clear();
             visible.Clear();
+            int switchable = 0;
             foreach (ReleaseItem r in items)
             {
                 visible.Add(r);
+                if (r.CanSwitch) switchable++;
                 string cur = r.Tag == cfg.UpstreamTag && r.Tag.Length > 0 ? "  [当前]" : "";
-                string badge = r.Switchable ? "" : "  [暂不可切]";
                 string up = r.IsUpstream ? "  · 上游" : "";
                 string score = r.Score > 0 ? "  ·  " + r.Score.ToString("0.0") + "%" : "";
                 string vendor = r.Vendor.Length > 0 ? " [" + r.Vendor + "]" : "";
                 string rank = r.Rank > 0 ? "#" + r.Rank + "  " : "";
                 string name = r.Name.Length > 0 ? r.Name + "  " : "";
-                lstRelease.Items.Add(rank + vendor + " " + name + r.UpTag + score + up + badge + cur);
+                string tag = r.NTag ? "  [N卡]" : "";
+                string reports = "  (N" + r.NReports + "/A" + r.AReports + ")";
+                string badge = r.CanSwitch ? "" : "  [暂不可切]";
+                lstRelease.Items.Add(rank + vendor + tag + " " + name + r.UpTag + score + reports + up + badge + cur);
             }
             if (items.Count == 0)
                 lblStatus.Text = "未查到移植层版本(可能网络受限, 请稍后刷新)。";
+            else if (switchable == 0)
+                lblStatus.Text = "榜单中暂无可切换版本(覆盖包/整包暂不支持, 或无 N 卡标签)。";
             else
-                lblStatus.Text = "共 " + items.Count + " 个版本; 仅可切换条目支持下载替换。";
+                lblStatus.Text = "共 " + items.Count + " 个版本, " + switchable + " 个可切换; 仅单 exe 支持下载替换。";
             UpdateApplyButton();
         }
 
@@ -1948,13 +1954,13 @@ namespace ChaomiLauncher
                 r.Tag = JStr(o, "mirrorTag");
                 r.Url = JStr(o, "url");
                 r.Name = JStr(o, "name");
-                r.Source = JStr(o, "source");
                 r.Vendor = JStr(o, "vendor");
                 r.Kind = JStr(o, "kind");
-                r.Note = JStr(o, "note");
                 int rank; int.TryParse(JStr(o, "rank"), out rank); r.Rank = rank;
                 double score; double.TryParse(JStr(o, "score"), out score); r.Score = score;
-                r.Switchable = JBool(o, "switchable");
+                r.NTag = JBool(o, "nTag");
+                r.NReports = JInt(o, "nReports");
+                r.AReports = JInt(o, "aReports");
                 r.IsUpstream = JBool(o, "upstream");
                 r.Ver = ParseVer(upTag);
                 list.Add(r);
@@ -1979,6 +1985,12 @@ namespace ChaomiLauncher
             return m.Success && m.Groups[1].Value == "true";
         }
 
+        private static int JInt(string obj, string key)
+        {
+            Match m = Regex.Match(obj, "\"" + key + "\"\\s*:\\s*([0-9]+)");
+            return m.Success ? int.Parse(m.Groups[1].Value) : 0;
+        }
+
         // 兜底: 清单不可用时, 回退本人仓匿名 API 解析 upstream-* 镜像(可能被 403 限流)。
         private List<ReleaseItem> FetchUpstreamFallback()
         {
@@ -1997,8 +2009,8 @@ namespace ChaomiLauncher
                 string url = "https://github.com/bailu12300/chaomi/releases/download/" + tag + "/victory.exe";
                 ReleaseItem r = new ReleaseItem();
                 r.Tag = tag; r.UpTag = upTag; r.Url = url; r.Published = pub; r.Ver = ParseVer(upTag);
-                r.Source = "nvidia"; r.Name = "VIctory-NVIDIA"; r.Vendor = "NVIDIA";
-                r.Kind = "exe"; r.Switchable = true; r.IsUpstream = true; r.Rank = 0;
+                r.Name = "VIctory-NVIDIA"; r.Vendor = "NVIDIA";
+                r.Kind = "exe"; r.NTag = true; r.IsUpstream = true; r.Rank = 0;
                 result.Add(r);
             }
 
@@ -2041,8 +2053,15 @@ namespace ChaomiLauncher
                 return;
             }
             ReleaseItem r = visible[idx];
-            btnApplyRelease.Enabled = r.Switchable;
-            if (!r.Switchable && r.Note.Length > 0) lblStatus.Text = r.Note;
+            btnApplyRelease.Enabled = r.CanSwitch;
+            if (!r.CanSwitch) lblStatus.Text = SwitchReason(r);
+        }
+
+        private static string SwitchReason(ReleaseItem r)
+        {
+            if (!r.NTag) return "该版本未携带 NVIDIA 标签, 暂不可切换。";
+            if (r.Kind != "exe") return "该版本为覆盖包/整包(zip), 暂不支持直接切换。";
+            return "该版本暂不支持切换。";
         }
 
         private void ApplyRelease()
@@ -2054,14 +2073,9 @@ namespace ChaomiLauncher
                 return;
             }
             ReleaseItem r = visible[idx];
-            if (!r.Switchable)
+            if (!r.CanSwitch)
             {
-                MessageBox.Show(r.Note.Length > 0 ? r.Note : "该版本暂不支持切换。", "暂不可切换", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            if (r.Kind != "exe")
-            {
-                MessageBox.Show("该包类型(" + r.Kind + ")暂不支持直接切换。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(SwitchReason(r), "暂不可切换", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             string dir = cfg.VictoryDir;
@@ -2138,14 +2152,16 @@ namespace ChaomiLauncher
             public string Published = "";
             public long[] Ver = new long[4];
             public int Rank;                  // 榜单名次 1/2/3; 兜底 API 为本地序号
-            public string Source = "";
             public string Name = "";
             public double Score;
             public string Vendor = "";
             public string Kind = "exe";
-            public bool Switchable;
+            public bool NTag;                 // 是否携带 NVIDIA 标签(byVendor.NVIDIA 有报告)
+            public int NReports;
+            public int AReports;
             public bool IsUpstream;
-            public string Note = "";
+            // 可切换: 带 N 标签且为单 exe; zip 覆盖包/整包暂不支持直接切换。
+            public bool CanSwitch { get { return NTag && Kind == "exe"; } }
         }
     }
 
