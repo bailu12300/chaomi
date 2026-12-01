@@ -361,6 +361,18 @@ $DataRoot = 'D:\victory-data'            # 缓存与存档
 
 ---
 
+## 仓库更新监控（RepoWatch）
+
+仓库 `repowatch/` 提供一个零依赖单文件 WinForms 小工具，直连 GitHub 公开 API 与 PortWatch 静态数据，监控本人仓库和 The race 评分榜前三支持 NVIDIA 的公开移植层：
+
+- 监控清单：`bailu12300/chaomi`（本人仓库）、`eikkapine/victory-amd`（榜 #1 · 65.9）、`readmet3xt-lab/foxhound`（榜 #2 · 60.5）、`trustno1-coder/VIctory-NVIDIA`（榜 #3 · 58.8 · 上游）
+- 每张卡片展示星标 / 最近推送 / 描述、最新 Release（版本号、时间、正文、资产文件名）、最近 5 条提交，以及社区测评报告摘要（评分、达成阶段、帧率与范围、画面保真、显存 / 内存、可用率、崩溃频率、报告人数、NVIDIA / AMD 分厂商帧率）
+- 第三方公开项目保留可点击的仓库主页、Release 页与下载直链；本人仓库卡片不展示个人地址；只读取展示，不下载、不发布
+
+详见 [repowatch/README.md](repowatch/README.md)。
+
+---
+
 ## 实测环境
 
 ```
