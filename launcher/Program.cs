@@ -33,6 +33,10 @@ namespace ChaomiLauncher
         public string GameDir = @"E:\迅雷下载\GTA6.Xbox.v1.0.2.1-CYBERLEEK";
         public string VictoryDir = @"E:\gta6-line-upstream";
         public string VictoryExe = "victory.exe";
+        // mandy(Leonida Continued) 源码自编译移植层目录; 运行时由其自带 play-d3d12.ps1 拉起。
+        public string MandyDir = @"E:\mandy-port";
+        // 移植层类型: "mandy"(源码自编译, Leonida runtime) / "victory"(旧 victory.exe 线, 后备)。
+        public string PortKind = "mandy";
         public string DataDir = "";
         public string CacheDir = "";
         public bool SeriesS = true;
@@ -72,6 +76,8 @@ namespace ChaomiLauncher
                     case "GameDir": c.GameDir = v; break;
                     case "VictoryDir": c.VictoryDir = v; break;
                     case "VictoryExe": c.VictoryExe = v; break;
+                    case "MandyDir": c.MandyDir = v; break;
+                    case "PortKind": c.PortKind = v; break;
                     case "DataDir": c.DataDir = v; break;
                     case "CacheDir": c.CacheDir = v; break;
                     case "SeriesS": c.SeriesS = (v == "1"); break;
@@ -98,6 +104,8 @@ namespace ChaomiLauncher
             sb.AppendLine("GameDir=" + GameDir);
             sb.AppendLine("VictoryDir=" + VictoryDir);
             sb.AppendLine("VictoryExe=" + VictoryExe);
+            sb.AppendLine("MandyDir=" + MandyDir);
+            sb.AppendLine("PortKind=" + PortKind);
             sb.AppendLine("DataDir=" + DataDir);
             sb.AppendLine("CacheDir=" + CacheDir);
             sb.AppendLine("SeriesS=" + (SeriesS ? "1" : "0"));
@@ -120,7 +128,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v26.1201.002";
+        public const string LauncherTag = "launcher-v26.1202.001";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -975,6 +983,21 @@ namespace ChaomiLauncher
             return Path.Combine(cfg.VictoryDir, cfg.VictoryExe);
         }
 
+        private bool IsMandy
+        {
+            get { return !string.Equals(cfg.PortKind, "victory", StringComparison.OrdinalIgnoreCase); }
+        }
+
+        private string MandyPlayScript()
+        {
+            return Path.Combine(cfg.MandyDir, "scripts", "play-d3d12.ps1");
+        }
+
+        private string MandyRuntimeExe()
+        {
+            return Path.Combine(cfg.MandyDir, "d3d12", "target", "diag", "leonida.exe");
+        }
+
         // 8GB 低配准入 + CPU 侧合并开关(来自本机实测 lowspec 链路)
         // 数值对照上游 SETTINGS 基线与 8GB 卡默认值核定: 目标缓冲预留/arena/buffer 上限不再压到 1.5G,
         // 避免渲染目标挤爆纹理队列、arena 被挤到系统内存加重物理内存压力。
@@ -1373,6 +1396,25 @@ namespace ChaomiLauncher
                 Log("[错误] 目录下找不到 game_scarlett_master.exe: " + cfg.GameDir);
                 return false;
             }
+            if (IsMandy)
+            {
+                if (!Directory.Exists(cfg.MandyDir))
+                {
+                    Log("[错误] mandy 源码目录不存在: " + cfg.MandyDir);
+                    return false;
+                }
+                if (!File.Exists(MandyPlayScript()))
+                {
+                    Log("[错误] 找不到 mandy 启动脚本: " + MandyPlayScript());
+                    return false;
+                }
+                if (!File.Exists(MandyRuntimeExe()))
+                {
+                    Log("[错误] 找不到已编译 runtime: " + MandyRuntimeExe() + " (需先在源码目录完成 cargo build)");
+                    return false;
+                }
+                return true;
+            }
             if (!File.Exists(VictoryExePath()))
             {
                 Log("[错误] 找不到移植层程序: " + VictoryExePath());
@@ -1394,6 +1436,9 @@ namespace ChaomiLauncher
                 MessageBox.Show(this, why, "不满足运行条件", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+
+            // 移植层分流: mandy(Leonida runtime) 由自带 ps1 拉起; 其余走旧 victory.exe 线
+            if (IsMandy) { StartMandy(); return; }
 
             // 清残留实例, 避免重复实例 3 秒内崩
             try
@@ -1435,11 +1480,120 @@ namespace ChaomiLauncher
             }
         }
 
+        // mandy(Leonida runtime) 启动: 把界面配置映射成 play-d3d12.ps1 参数, 由其自带脚本完成环境变量与拉起。
+        private void StartMandy()
+        {
+            // 清残留 leonida 实例, 避免重复实例
+            try
+            {
+                foreach (Process p in Process.GetProcessesByName("leonida"))
+                {
+                    try { p.Kill(); } catch { }
+                }
+            }
+            catch { }
+
+            List<string> ps = new List<string>();
+            ps.Add("-NoProfile");
+            ps.Add("-ExecutionPolicy");
+            ps.Add("Bypass");
+            ps.Add("-File");
+            ps.Add("\"" + MandyPlayScript() + "\"");
+            ps.Add("-Game");
+            ps.Add("\"" + cfg.GameDir + "\"");
+
+            // 数据/缓存目录: 留空交脚本默认(%LOCALAPPDATA%\Leonida\d3d12), 其下派生 cache-2 / data
+            if (cfg.DataDir.Trim().Length > 0) { ps.Add("-Data"); ps.Add("\"" + cfg.DataDir.Trim() + "\""); }
+
+            // 主机档位
+            if (cfg.SeriesS) ps.Add("-SeriesS"); else ps.Add("-SeriesX");
+
+            // DLSS 超分: 仅传脚本枚举内的预设; off/ultraperformance/dlaa 不在枚举, 不传(无 DLSS 文件时画面拉伸)。
+            // 注意: -Dlss 自己定渲染高度, 生效时不能再带 -Resolution(脚本会拒绝/冲突)。
+            string dlss = MandyDlss();
+            if (dlss.Length > 0) { ps.Add("-Dlss"); ps.Add(dlss); }
+            else
+            {
+                // 分辨率: 仅传脚本枚举内的档位; 动态档(1080to1440)不强制
+                string res = MandyResolution();
+                if (res.Length > 0) { ps.Add("-Resolution"); ps.Add(res); }
+            }
+
+            // 帧生成: 勾选带倍数, 否则显式关闭
+            if (cfg.FrameGen) { ps.Add("-FrameGen"); ps.Add(cfg.FgX.ToString()); }
+            else { ps.Add("-NoFrameGen"); }
+
+            // 预热: 不勾预热则立即启动(边玩边编译); 勾选由脚本先翻译着色器再进游戏
+            if (!cfg.Preload) ps.Add("-NoPrecompile");
+
+            string argLine = string.Join(" ", ps);
+            Log("=== 启动游戏(mandy / Leonida) ===");
+            Log(MandyPlayScript() + " " + argLine);
+
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "powershell.exe";
+                psi.Arguments = argLine;
+                psi.WorkingDirectory = cfg.MandyDir;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+
+                Process p = new Process();
+                p.StartInfo = psi;
+                p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };
+                p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                Log("[已启动] PID " + p.Id);
+            }
+            catch (Exception ex)
+            {
+                Log("[启动失败] " + ex.Message);
+            }
+        }
+
+        // 启动器分辨率档 → mandy 脚本 -Resolution 枚举(2160/1440/1080/720/540/480); 动态档返回空不强制。
+        private string MandyResolution()
+        {
+            switch (cfg.Res)
+            {
+                case "720": return "720";
+                case "1440": return "1440";
+                case "4k": return "2160";
+                default: return "";
+            }
+        }
+
+        // 启动器 DLSS 预设 → mandy 脚本 -Dlss 枚举(quality/balanced/performance/ultra); 其余返回空。
+        private string MandyDlss()
+        {
+            switch (cfg.Dlss)
+            {
+                case "quality":
+                case "balanced":
+                case "performance":
+                case "ultra": return cfg.Dlss;
+                default: return "";
+            }
+        }
+
         private void RunPreload()
         {
             SaveConfig();
             RetainLogs();
             if (!ValidatePaths()) return;
+
+            // mandy 无独立 preload 子命令: 着色器随首次启动由 play-d3d12.ps1 翻译/预编译, 这里只给提示。
+            if (IsMandy)
+            {
+                string defData = cfg.DataDir.Length > 0 ? cfg.DataDir : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Leonida", "d3d12");
+                Log("[mandy] 着色器随首次启动自动预编译; 首次进入较慢, 之后复用缓存。如需强制重编, 删除 " +
+                    Path.Combine(defData, "cache-2") + " 下的 pipelines。");
+                return;
+            }
 
             // 预热缓存目录: 以界面填写为准, 留空走默认目录; 预热进程与游戏启动共用同一目录
             string cacheDir = cfg.CacheDir.Length > 0 ? cfg.CacheDir : DefaultCacheDir();
@@ -1922,26 +2076,39 @@ namespace ChaomiLauncher
                 string name = r.Name.Length > 0 ? r.Name + "  " : "";
                 string tag = r.NTag ? "  [N卡]" : "";
                 string reports = "  (N" + r.NReports + "/A" + r.AReports + ")";
+                string kindBadge = r.Kind == "source" ? "  [源码自编译]" : r.Kind == "zip" ? "  [覆盖包]" : "  [单 exe]";
                 string badge = r.CanSwitch ? "" : "  [暂不可切]";
-                lstRelease.Items.Add(rank + vendor + tag + " " + name + r.UpTag + score + reports + up + badge + cur);
+                lstRelease.Items.Add(rank + vendor + tag + kindBadge + " " + name + r.UpTag + score + reports + up + badge + cur);
             }
             if (items.Count == 0)
                 lblStatus.Text = "未查到移植层版本(可能网络受限, 请稍后刷新)。";
             else if (switchable == 0)
-                lblStatus.Text = "榜单中暂无可切换版本(覆盖包/整包暂不支持, 或无 N 卡标签)。";
+                lblStatus.Text = "暂无可选用的移植层(无 N 卡标签或不适配本机)。";
             else
-                lblStatus.Text = "共 " + items.Count + " 个版本, " + switchable + " 个可切换; 仅单 exe 支持下载替换。";
+                lblStatus.Text = "共 " + items.Count + " 个移植层; 源码自编译型在本机目录运行, 单 exe/覆盖包支持下载替换。";
             UpdateApplyButton();
         }
 
-        // 数据源: 先静态清单(绕匿名 API 限流), 失败兜底本人仓匿名 API。
+        // 数据源: 固定指定 mandy(Leonida Continued) 源码自编译移植层, 不再按榜单前三动态收录。
         private List<ReleaseItem> FetchReleases()
         {
-            string body = NetHelp.HttpGetBody(ManifestRaw);
-            if (body == null) body = NetHelp.HttpGetBody(ManifestPages);
-            List<ReleaseItem> list = ParseManifest(body);
-            if (list.Count > 0) return list;
-            return FetchUpstreamFallback();
+            List<ReleaseItem> list = new List<ReleaseItem>();
+            ReleaseItem m = new ReleaseItem();
+            m.Repo = "ProjectLeonida/mandy";
+            m.Name = "mandy (Leonida Continued)";
+            m.UpTag = "main";
+            m.Tag = "";
+            m.Url = "https://github.com/ProjectLeonida/mandy";
+            m.Score = 66.5;
+            m.NTag = true;
+            m.NReports = 22;
+            m.AReports = 4;
+            m.Vendor = "NVIDIA/AMD";
+            m.Kind = "source";
+            m.IsUpstream = false;
+            m.Rank = 1;
+            list.Add(m);
+            return list;
         }
 
         private static List<ReleaseItem> ParseManifest(string body)
@@ -2061,6 +2228,7 @@ namespace ChaomiLauncher
             }
             ReleaseItem r = visible[idx];
             btnApplyRelease.Enabled = r.CanSwitch;
+            btnApplyRelease.Text = r.Kind == "source" ? "打开目录" : "下载并切换";
             if (!r.CanSwitch) lblStatus.Text = SwitchReason(r);
         }
 
@@ -2069,6 +2237,22 @@ namespace ChaomiLauncher
             if (!r.NTag) return "该版本未携带 NVIDIA 标签, 暂不可切换。";
             if (r.Kind != "exe" && r.NReports < r.AReports) return "AMD 倾向整包, 本机 N 卡不适配, 暂不可切换。";
             return "该版本暂不支持切换。";
+        }
+
+        // 源码自编译型移植层: 不下载不替换, 仅打开本机源码目录(编译/运行由其自带脚本完成)。
+        private void OpenSourceLayer(ReleaseItem r)
+        {
+            string dir = cfg.MandyDir;
+            if (!Directory.Exists(dir))
+            {
+                MessageBox.Show("未找到 " + r.Name + " 源码目录: " + dir +
+                    "\n请先克隆该仓库到本机并完成首次编译(见移植层 README)。",
+                    "源码型移植层", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                lblStatus.Text = "源码目录不存在: " + dir;
+                return;
+            }
+            try { Process.Start("explorer.exe", "\"" + dir + "\""); } catch { }
+            lblStatus.Text = "已打开 " + r.Name + " 源码目录: " + dir;
         }
 
         // 快照备份时排除的缓存 / 日志 / 备份目录
@@ -2086,6 +2270,11 @@ namespace ChaomiLauncher
             if (!r.CanSwitch)
             {
                 MessageBox.Show(SwitchReason(r), "暂不可切换", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (r.Kind == "source")
+            {
+                OpenSourceLayer(r);
                 return;
             }
             string dir = cfg.VictoryDir;
@@ -2297,6 +2486,7 @@ namespace ChaomiLauncher
         {
             public string Tag = "";          // 本人仓镜像 tag
             public string UpTag = "";
+            public string Repo = "";          // 上游仓库 owner/name
             public string Url = "";
             public string Published = "";
             public long[] Ver = new long[4];
@@ -2309,13 +2499,14 @@ namespace ChaomiLauncher
             public int NReports;
             public int AReports;
             public bool IsUpstream;
-            // 可切换: 带 N 标签; 单 exe 直接替换, zip 覆盖包要求 N 报告占优(排除 AMD 主导整包在 N 卡机器误切)。
+            // 可选用: 带 N 标签; 单 exe 直接替换, zip 覆盖包要求 N 报告占优(排除 AMD 主导整包在 N 卡机器误切),
+            // source 为源码自编译移植层(本机目录, 不走下载替换)。
             public bool CanSwitch
             {
                 get
                 {
                     if (!NTag) return false;
-                    if (Kind == "exe") return true;
+                    if (Kind == "source" || Kind == "exe") return true;
                     return NReports >= AReports;
                 }
             }
