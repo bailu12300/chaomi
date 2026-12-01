@@ -120,7 +120,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.6.2";
+        public const string LauncherTag = "launcher-v1.6.3";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -141,6 +141,7 @@ namespace ChaomiLauncher
         private string memInfo = "";
         private long vramMiB;
         private double memGb;
+        private double availGb;
         private bool mobileGpu;
 
         private Button btnCheck, btnPack, btnGamepad, btnRuntime, btnDlssFsr;
@@ -290,16 +291,22 @@ namespace ChaomiLauncher
             }
             catch { cpuInfo = "CPU 读取失败"; }
 
-            // 物理内存
+            // 物理内存: 总量 + 当前可用(日志 memory pressure 多为运行时可用内存被后台占满, 准入只看总量不够)
             try
             {
                 ManagementObjectSearcher ms = new ManagementObjectSearcher("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem");
                 foreach (ManagementObject o in ms.Get())
                 {
                     memGb = Convert.ToDouble(o["TotalPhysicalMemory"]) / 1024.0 / 1024.0 / 1024.0;
-                    memInfo = "内存 " + Math.Round(memGb, 1) + " GB";
                     break;
                 }
+                ManagementObjectSearcher mo = new ManagementObjectSearcher("SELECT FreePhysicalMemory FROM Win32_OperatingSystem");
+                foreach (ManagementObject o in mo.Get())
+                {
+                    availGb = Convert.ToDouble(o["FreePhysicalMemory"]) / 1024.0 / 1024.0; // KB -> GB
+                    break;
+                }
+                memInfo = "内存 " + Math.Round(memGb, 1) + " GB · 可用 " + Math.Round(availGb, 1) + " GB";
             }
             catch { memInfo = "内存读取失败"; }
         }
@@ -809,6 +816,16 @@ namespace ChaomiLauncher
             lblHags.Text = "硬件加速 GPU 计划(HAGS): " + (hagsOn ? "已开启 ✓(帧生成要求)" : "未开启 ✗ 帧生成会失败, 请到 显示设置→显卡 默认图形设置 打开后重启");
             lblSys.Text = "系统: " + osInfo;
             lblCpuMem.Text = cpuInfo + "    " + memInfo;
+            // 可用内存低于 6GB 给橙色提示: 日志 memory pressure / 纹理预取受限多源于后台占满可用内存
+            if (availGb > 0 && availGb < 6)
+            {
+                lblCpuMem.ForeColor = Color.DarkOrange;
+                lblCpuMem.Text += "  ⚠ 可用内存偏低, 建议关闭后台程序再启动";
+            }
+            else
+            {
+                lblCpuMem.ForeColor = SystemColors.ControlText;
+            }
 
             string reqWhy;
             if (CheckRequirements(out reqWhy))
@@ -1678,10 +1695,39 @@ namespace ChaomiLauncher
         [StructLayout(LayoutKind.Sequential)]
         public struct Vibration { public ushort wLeftMotorSpeed; public ushort wRightMotorSpeed; }
 
-        [DllImport("xinput1_3.dll")]
-        private static extern uint XInputGetState(uint dwUserIndex, ref State pState);
-        [DllImport("xinput1_3.dll")]
-        private static extern uint XInputSetState(uint dwUserIndex, ref Vibration pVibration);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate uint GetStateDelegate(uint dwUserIndex, ref State pState);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate uint SetStateDelegate(uint dwUserIndex, ref Vibration pVibration);
+
+        private static GetStateDelegate _getState;
+        private static SetStateDelegate _setState;
+        // 实际加载到的 XInput 运行库(诊断显示用); 优先 1.4, 回退 1.3 / 9.1.0
+        public static string LoadedDll = "";
+
+        static XInput()
+        {
+            string[] candidates = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
+            foreach (string dll in candidates)
+            {
+                IntPtr h = LoadLibrary(dll);
+                if (h == IntPtr.Zero) continue;
+                IntPtr g = GetProcAddress(h, "XInputGetState");
+                IntPtr s = GetProcAddress(h, "XInputSetState");
+                if (g != IntPtr.Zero && s != IntPtr.Zero)
+                {
+                    _getState = (GetStateDelegate)Marshal.GetDelegateForFunctionPointer(g, typeof(GetStateDelegate));
+                    _setState = (SetStateDelegate)Marshal.GetDelegateForFunctionPointer(s, typeof(SetStateDelegate));
+                    LoadedDll = dll;
+                    return;
+                }
+            }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr LoadLibrary(string lpLibFileName);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
+        private static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);
 
         public const uint Success = 0;
         public const ushort DPAD_UP = 0x0001, DPAD_DOWN = 0x0002, DPAD_LEFT = 0x0004, DPAD_RIGHT = 0x0008;
@@ -1689,18 +1735,22 @@ namespace ChaomiLauncher
         public const ushort LEFT_SHOULDER = 0x0100, RIGHT_SHOULDER = 0x0200;
         public const ushort A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000;
 
+        public static bool HasBackend { get { return _getState != null; } }
+
         public static bool GetState(uint index, out State state)
         {
             state = new State();
-            return XInputGetState(index, ref state) == Success;
+            if (_getState == null) return false;
+            return _getState(index, ref state) == Success;
         }
 
         public static void SetVibration(uint index, ushort left, ushort right)
         {
+            if (_setState == null) return;
             Vibration v = new Vibration();
             v.wLeftMotorSpeed = left;
             v.wRightMotorSpeed = right;
-            XInputSetState(index, ref v);
+            _setState(index, ref v);
         }
     }
 
@@ -2200,6 +2250,10 @@ namespace ChaomiLauncher
         private ushort prevButtons;
         private byte prevLT, prevRT;
         private short prevLX, prevLY, prevRX, prevRY;
+        // 连续掉线次数与迟滞阈值(10ms 轮询, 约 150ms 内的瞬断不判离线, 抗蓝牙重连抖动)
+        private int missCount;
+        private uint prevSlot;
+        private const int MissThreshold = 15;
 
         public GamepadForm()
         {
@@ -2231,7 +2285,7 @@ namespace ChaomiLauncher
             cboSlot.Width = 120;
             for (uint i = 0; i < 4; i++) cboSlot.Items.Add("手柄 " + (i + 1));
             cboSlot.SelectedIndex = 0;
-            cboSlot.SelectedIndexChanged += delegate { slot = (uint)cboSlot.SelectedIndex; };
+            cboSlot.SelectedIndexChanged += delegate { slot = (uint)cboSlot.SelectedIndex; missCount = 0; ClearPrevState(); };
             this.Controls.Add(cboSlot);
 
             lblConn = new Label();
@@ -2335,13 +2389,48 @@ namespace ChaomiLauncher
             XInput.State st;
             bool ok = XInput.GetState(slot, out st);
 
-            // 连接状态: 仅在上下线时刷新
-            if (ok != prevConn)
+            // 当前槽掉线: 回扫其余槽位。蓝牙/USB 重连后 XInput 槽号可能漂移, 自动迁回在线设备
+            if (!ok)
+            {
+                for (uint i = 0; i < 4; i++)
+                {
+                    if (i == slot) continue;
+                    XInput.State t;
+                    if (XInput.GetState(i, out t))
+                    {
+                        slot = i;
+                        st = t;
+                        ok = true;
+                        missCount = 0;
+                        if (cboSlot.SelectedIndex != (int)i) cboSlot.SelectedIndex = (int)i;
+                        break;
+                    }
+                }
+            }
+
+            if (ok)
+            {
+                missCount = 0;
+            }
+            else
+            {
+                // 掉线迟滞: 阈值内的瞬断保持上一帧, 不读脏状态、不判离线
+                missCount++;
+                if (missCount < MissThreshold) return;
+                ClearPrevState();
+            }
+
+            // 连接状态: 上下线或槽号迁移时刷新(回扫自动换槽后序号要同步)
+            if (ok != prevConn || slot != prevSlot)
             {
                 prevConn = ok;
-                lblConn.Text = ok ? "手柄 " + (slot + 1) + " 已连接" : "未检测到 XInput 手柄(序号 " + (slot + 1) + ")";
+                prevSlot = slot;
+                lblConn.Text = ok
+                    ? "手柄 " + (slot + 1) + " 已连接" + (XInput.LoadedDll.Length > 0 ? "  ·  " + XInput.LoadedDll : "")
+                    : "未检测到 XInput 手柄(序号 " + (slot + 1) + ")";
                 lblConn.ForeColor = ok ? Color.DarkGreen : Color.DarkRed;
             }
+            if (!ok) return;
 
             // 按键: 仅状态翻转的按钮改背景色
             ushort btns = st.Gamepad.wButtons;
@@ -2382,6 +2471,17 @@ namespace ChaomiLauncher
                 valRX.Text = DeadZone(prevRX / 32768.0).ToString("0.00");
                 valRY.Text = DeadZone(prevRY / 32768.0).ToString("0.00");
             }
+        }
+
+        // 离线时清空上一轮缓存与界面反馈, 避免回连瞬间按键高亮/数值残留
+        private void ClearPrevState()
+        {
+            prevButtons = 0; prevLT = 0; prevRT = 0;
+            prevLX = 0; prevLY = 0; prevRX = 0; prevRY = 0;
+            foreach (KeyValuePair<ushort, Button> kv in buttons) kv.Value.BackColor = SystemColors.Control;
+            barLT.Value = 0; barRT.Value = 0;
+            valLT.Text = "0%"; valRT.Text = "0%";
+            valLX.Text = "0.00"; valLY.Text = "0.00"; valRX.Text = "0.00"; valRY.Text = "0.00";
         }
 
         private void Vibrate(ushort left, ushort right)
