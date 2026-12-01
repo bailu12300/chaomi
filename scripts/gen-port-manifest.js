@@ -4,7 +4,7 @@
 //   2. 逐条校验公开可达且有正式 Release, 无 Release 的跳过, 向后递归补齐;
 //   3. 标注是否带 NVIDIA 标签(byVendor.NVIDIA.reports > 0)及 N/AMD 报告数;
 //   4. 只收录前 MIN_KEEP 个合格仓库, 每仓取近 KEEP_PER_REPO 个版本。
-// 可用判定不在本脚本写死: 启动器按 N 标签 + 包型(单 exe)自行推导; zip 覆盖包/整包暂不支持直接切换。
+// 可用判定不在本脚本写死: 启动器按 N 标签 + 报告占比自行推导; 单 exe 直接替换, zip 覆盖包解压覆盖并留快照可回滚, AMD 主导整包在 N 卡机器置灰。
 // 用法: node scripts/gen-port-manifest.js  (CI 内由 GITHUB_TOKEN 认证; 本地可先 gh auth token 注入)
 
 const fs = require('fs');
@@ -87,6 +87,9 @@ async function main() {
       if (mirrorPrefix) {
         mirrorTag = mirrorPrefix + rel.tag_name;
         url = `https://github.com/${OWN_REPO}/releases/download/${mirrorTag}/${assetName}`;
+      } else if (assetName) {
+        // 非镜像仓也拼 GitHub 标准资产直链(公开可匿名下载), 而非 Release 网页。
+        url = `https://github.com/${e.repo}/releases/download/${rel.tag_name}/${assetName}`;
       } else {
         url = `https://github.com/${e.repo}/releases/tag/${rel.tag_name}`;
       }
@@ -112,7 +115,7 @@ async function main() {
 
   const manifest = {
     updated: new Date().toISOString().slice(0, 10),
-    note: 'PortWatch The race 榜移植层清单, 由 Actions 定时重新生成; 启动器读取本文件绕开匿名 GitHub API 限流。可用判定: 带 NVIDIA 标签且为单 exe; zip 覆盖包/整包暂不支持直接切换。',
+    note: 'PortWatch The race 榜移植层清单, 由 Actions 定时重新生成; 启动器读取本文件绕开匿名 GitHub API 限流。可用判定: 带 NVIDIA 标签; 单 exe 直接替换, zip 覆盖包解压覆盖并留快照可回滚, AMD 主导整包在 N 卡机器置灰。',
     releases
   };
 

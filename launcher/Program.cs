@@ -120,7 +120,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v26.1201.001";
+        public const string LauncherTag = "launcher-v26.1201.002";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -1821,7 +1821,7 @@ namespace ChaomiLauncher
         private List<ReleaseItem> visible = new List<ReleaseItem>();
 
         private ListBox lstRelease;
-        private Button btnRefresh, btnApplyRelease, btnClose;
+        private Button btnRefresh, btnApplyRelease, btnRollback, btnClose;
         private Label lblStatus;
 
         internal ReleaseForm(LauncherConfig config, string cfgPath)
@@ -1841,7 +1841,7 @@ namespace ChaomiLauncher
         private void BuildUi()
         {
             Label tip = new Label();
-            tip.Text = "榜单前三移植层 + 本人仓镜像; 仅可切换条目支持下载替换, 本机保留最新 " + KeepLocal + " 个备份。";
+            tip.Text = "榜单前三移植层 + 本人仓镜像; 带 N 标签版本可下载切换, zip 覆盖前自动备份快照, 可回滚上一版; 本机保留最新 " + KeepLocal + " 个备份。";
             tip.Location = new Point(12, 10);
             tip.Size = new Size(510, 30);
             this.Controls.Add(tip);
@@ -1866,6 +1866,13 @@ namespace ChaomiLauncher
             btnApplyRelease.Enabled = false;
             btnApplyRelease.Click += delegate { ApplyRelease(); };
             this.Controls.Add(btnApplyRelease);
+
+            btnRollback = new Button();
+            btnRollback.Text = "回滚上一版";
+            btnRollback.Location = new Point(240, 250);
+            btnRollback.Size = new Size(120, 28);
+            btnRollback.Click += delegate { RollbackLast(); };
+            this.Controls.Add(btnRollback);
 
             lblStatus = new Label();
             lblStatus.Location = new Point(12, 300);
@@ -2060,9 +2067,12 @@ namespace ChaomiLauncher
         private static string SwitchReason(ReleaseItem r)
         {
             if (!r.NTag) return "该版本未携带 NVIDIA 标签, 暂不可切换。";
-            if (r.Kind != "exe") return "该版本为覆盖包/整包(zip), 暂不支持直接切换。";
+            if (r.Kind != "exe" && r.NReports < r.AReports) return "AMD 倾向整包, 本机 N 卡不适配, 暂不可切换。";
             return "该版本暂不支持切换。";
         }
+
+        // 快照备份时排除的缓存 / 日志 / 备份目录
+        private static readonly string[] BackupExclude = { "cache", "logs", "warmed", "versions" };
 
         private void ApplyRelease()
         {
@@ -2085,26 +2095,54 @@ namespace ChaomiLauncher
                 return;
             }
 
+            if (r.Kind != "exe")
+            {
+                DialogResult dr = MessageBox.Show(
+                    "该版本为压缩包(zip), 将解压覆盖移植层目录。\n覆盖前会自动备份当前版本快照, 可在本面板回滚上一版。\n\n确定切换到 " + r.UpTag + " 吗?",
+                    "覆盖确认", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
+                if (dr != DialogResult.OK) return;
+            }
+
             btnApplyRelease.Enabled = false;
             lblStatus.Text = "正在下载 " + r.UpTag + " …";
             Thread t = new Thread(delegate()
             {
                 string versionsDir = Path.Combine(dir, "versions");
                 Directory.CreateDirectory(versionsDir);
-                string local = Path.Combine(versionsDir, "victory-" + r.UpTag + ".exe");
                 bool ok = false;
                 string err = "";
                 try
                 {
-                    if (!File.Exists(local) || new FileInfo(local).Length < 1000000)
-                        ok = NetHelp.DownloadFile(r.Url, local);
+                    if (r.Kind == "exe")
+                    {
+                        string local = Path.Combine(versionsDir, "victory-" + r.UpTag + ".exe");
+                        if (!File.Exists(local) || new FileInfo(local).Length < 1000000)
+                            ok = NetHelp.DownloadFile(r.Url, local);
+                        else
+                            ok = true;
+                        if (ok)
+                        {
+                            string target = Path.Combine(dir, cfg.VictoryExe);
+                            File.Copy(local, target, true);
+                        }
+                    }
                     else
-                        ok = true;
-
+                    {
+                        string zip = Path.Combine(versionsDir, "portable-" + r.UpTag + ".zip");
+                        if (!File.Exists(zip) || new FileInfo(zip).Length < 1000)
+                            ok = NetHelp.DownloadFile(r.Url, zip);
+                        else
+                            ok = true;
+                        if (ok)
+                        {
+                            // 覆盖前把当前目录打成快照, 供回滚上一版
+                            string backup = Path.Combine(versionsDir, "backup.zip");
+                            BackupDirectory(dir, backup, BackupExclude);
+                            ExtractZipSmart(zip, dir);
+                        }
+                    }
                     if (ok)
                     {
-                        string target = Path.Combine(dir, cfg.VictoryExe);
-                        File.Copy(local, target, true);
                         cfg.UpstreamTag = r.Tag;
                         cfg.UpstreamRank = r.Rank;
                         cfg.Save(configPath);
@@ -2133,14 +2171,125 @@ namespace ChaomiLauncher
             t.Start();
         }
 
+        // 回滚到最近一次覆盖前的目录快照
+        private void RollbackLast()
+        {
+            string dir = cfg.VictoryDir;
+            string backup = Path.Combine(dir, "versions", "backup.zip");
+            if (!File.Exists(backup))
+            {
+                MessageBox.Show("暂无可用的回滚快照(仅解压覆盖过压缩包后才会生成快照)。", "回滚", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            DialogResult dr = MessageBox.Show("将把移植层目录还原到上一版快照, 当前未备份的改动会被覆盖。\n确定回滚吗?", "回滚确认", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
+            if (dr != DialogResult.OK) return;
+
+            btnRollback.Enabled = false;
+            lblStatus.Text = "正在回滚上一版…";
+            Thread t = new Thread(delegate()
+            {
+                bool ok = false;
+                string err = "";
+                try
+                {
+                    ExtractZipSmart(backup, dir);
+                    cfg.UpstreamTag = "";
+                    cfg.UpstreamRank = 0;
+                    cfg.Save(configPath);
+                    ok = true;
+                }
+                catch (Exception ex) { err = ex.Message; }
+                this.Invoke((MethodInvoker)delegate()
+                {
+                    btnRollback.Enabled = true;
+                    if (ok)
+                    {
+                        lblStatus.Text = "已回滚到上一版。";
+                        MessageBox.Show("已回滚到上一版快照。", "完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        RefreshReleases();
+                    }
+                    else
+                    {
+                        lblStatus.Text = "回滚失败: " + err;
+                        MessageBox.Show("回滚失败: " + err, "失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // 打包目录到 zip, 排除指定缓存/日志/备份子目录
+        private static void BackupDirectory(string srcDir, string zipPath, string[] excludeDirs)
+        {
+            if (File.Exists(zipPath)) { try { File.Delete(zipPath); } catch { } }
+            using (FileStream fs = File.Create(zipPath))
+            using (ZipArchive arch = new ZipArchive(fs, ZipArchiveMode.Create))
+            {
+                foreach (string file in Directory.GetFiles(srcDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = file.Substring(srcDir.Length).TrimStart('\\', '/');
+                    bool excluded = false;
+                    foreach (string ex in excludeDirs)
+                    {
+                        if (rel.Equals(ex, StringComparison.OrdinalIgnoreCase) ||
+                            rel.StartsWith(ex + "\\", StringComparison.OrdinalIgnoreCase) ||
+                            rel.StartsWith(ex + "/", StringComparison.OrdinalIgnoreCase))
+                        { excluded = true; break; }
+                    }
+                    if (excluded) continue;
+                    arch.CreateEntryFromFile(file, rel);
+                }
+            }
+        }
+
+        // 解压到目标目录; 若包内所有文件都套在同一顶层目录下, 自动剥掉该层
+        private static void ExtractZipSmart(string zip, string targetDir)
+        {
+            using (ZipArchive arch = ZipFile.OpenRead(zip))
+            {
+                string topDir = null;
+                bool nested = true;
+                foreach (ZipArchiveEntry e in arch.Entries)
+                {
+                    if (string.IsNullOrEmpty(e.Name)) continue;
+                    int slash = e.FullName.IndexOf('/');
+                    if (slash <= 0) { nested = false; break; }
+                    string top = e.FullName.Substring(0, slash);
+                    if (topDir == null) topDir = top;
+                    else if (topDir != top) { nested = false; break; }
+                }
+                foreach (ZipArchiveEntry e in arch.Entries)
+                {
+                    if (string.IsNullOrEmpty(e.Name)) continue;
+                    string rel = e.FullName;
+                    if (nested && topDir != null)
+                    {
+                        int slash = rel.IndexOf('/');
+                        if (slash >= 0) rel = rel.Substring(slash + 1);
+                    }
+                    string dest = Path.Combine(targetDir, rel);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    e.ExtractToFile(dest, true);
+                }
+            }
+        }
+
         private void PruneLocalVersions(string versionsDir)
         {
             DirectoryInfo di = new DirectoryInfo(versionsDir);
-            FileInfo[] exes = di.GetFiles("victory-*.exe");
-            Array.Sort(exes, delegate(FileInfo a, FileInfo b) { return b.LastWriteTime.CompareTo(a.LastWriteTime); });
-            for (int i = KeepLocal; i < exes.Length; i++)
+            // 单 exe 备份与留档 zip 各自按时间倒序保留 KeepLocal; backup.zip 是回滚快照, 不清理。
+            PrunePattern(di, "victory-*.exe");
+            PrunePattern(di, "portable-*.zip");
+        }
+
+        private static void PrunePattern(DirectoryInfo di, string pattern)
+        {
+            FileInfo[] files = di.GetFiles(pattern);
+            Array.Sort(files, delegate(FileInfo a, FileInfo b) { return b.LastWriteTime.CompareTo(a.LastWriteTime); });
+            for (int i = KeepLocal; i < files.Length; i++)
             {
-                try { exes[i].Delete(); } catch { }
+                try { files[i].Delete(); } catch { }
             }
         }
 
@@ -2160,8 +2309,16 @@ namespace ChaomiLauncher
             public int NReports;
             public int AReports;
             public bool IsUpstream;
-            // 可切换: 带 N 标签且为单 exe; zip 覆盖包/整包暂不支持直接切换。
-            public bool CanSwitch { get { return NTag && Kind == "exe"; } }
+            // 可切换: 带 N 标签; 单 exe 直接替换, zip 覆盖包要求 N 报告占优(排除 AMD 主导整包在 N 卡机器误切)。
+            public bool CanSwitch
+            {
+                get
+                {
+                    if (!NTag) return false;
+                    if (Kind == "exe") return true;
+                    return NReports >= AReports;
+                }
+            }
         }
     }
 
