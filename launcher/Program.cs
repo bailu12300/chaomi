@@ -128,7 +128,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v26.1202.001";
+        public const string LauncherTag = "launcher-v26.1202.002";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -159,7 +159,7 @@ namespace ChaomiLauncher
         // 路径控件
         private TextBox txtGameDir, txtVictoryDir, txtDataDir, txtCacheDir;
         private ComboBox cboExe;
-        private Label lblExeVer;
+        private Label lblExeVer, lblDirLabel, lblExeLabel;
         // 画质控件
         private CheckBox chkSeriesS, chkFrameGen, chkPreload;
         private ComboBox cboRes, cboDlss, cboFgType, cboFgX, cboTexture, cboFps, cboPreset;
@@ -476,7 +476,7 @@ namespace ChaomiLauncher
         // ---------------------------- UI 搭建 ----------------------------
         private void BuildUi()
         {
-            this.Text = "ChaomiLauncher · GTA6 Xbox VIctory 启动器";
+            this.Text = "ChaomiLauncher · GTA6 Xbox 移植启动器";
             this.Width = 760;
             this.Height = 800;
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -501,13 +501,13 @@ namespace ChaomiLauncher
             b1.Click += delegate { BrowseGame(); };
             y += 30;
 
-            RowLabel("移植层目录", 12, y);
+            lblDirLabel = RowLabel("移植层目录", 12, y);
             txtVictoryDir = NewTextBox(150, y, 380);
             Button b2 = BrowseButton(540, y);
             b2.Click += delegate { BrowseVictory(); };
             y += 30;
 
-            RowLabel("移植层程序", 12, y);
+            lblExeLabel = RowLabel("移植层程序", 12, y);
             cboExe = new ComboBox();
             cboExe.DropDownStyle = ComboBoxStyle.DropDownList;
             cboExe.Location = new Point(150, y);
@@ -799,11 +799,25 @@ namespace ChaomiLauncher
         {
             uiLoading = true;
             txtGameDir.Text = cfg.GameDir;
-            txtVictoryDir.Text = cfg.VictoryDir;
             txtDataDir.Text = cfg.DataDir;
             txtCacheDir.Text = cfg.CacheDir;
-            RefreshExeList();
-            cboExe.Text = cfg.VictoryExe;
+            if (IsMandy)
+            {
+                lblDirLabel.Text = "源码目录";
+                lblExeLabel.Text = "运行时";
+                txtVictoryDir.Text = cfg.MandyDir;
+                cboExe.Items.Clear();
+                cboExe.Items.Add("leonida.exe");
+                cboExe.Text = "leonida.exe";
+            }
+            else
+            {
+                lblDirLabel.Text = "移植层目录";
+                lblExeLabel.Text = "移植层程序";
+                txtVictoryDir.Text = cfg.VictoryDir;
+                RefreshExeList();
+                cboExe.Text = cfg.VictoryExe;
+            }
             RefreshExeVer();
             // 手动预设(base/mid/max)在回显前先把整套参数套到 cfg; auto 沿用已加载值(首次已按检测套好)
             if (cfg.Preset != "auto") ApplyTierToConfig(cfg.Preset);
@@ -919,6 +933,12 @@ namespace ChaomiLauncher
         private void RefreshExeVer()
         {
             string exe = cboExe.Text.Trim();
+            if (IsMandy)
+            {
+                lblExeVer.Text = "Leonida 源码自编译";
+                lblExeVer.ForeColor = Color.DarkGreen;
+                return;
+            }
             bool localLab = exe.Length > 0 && !exe.Equals("victory.exe", StringComparison.OrdinalIgnoreCase);
             if (localLab)
             {
@@ -954,15 +974,22 @@ namespace ChaomiLauncher
             if (dlg.ShowDialog() == DialogResult.OK)
             {
                 txtVictoryDir.Text = dlg.SelectedPath;
-                RefreshExeList();
+                if (!IsMandy) RefreshExeList();
             }
         }
 
         private void SaveConfig()
         {
             cfg.GameDir = txtGameDir.Text.Trim();
-            cfg.VictoryDir = txtVictoryDir.Text.Trim();
-            cfg.VictoryExe = cboExe.Text;
+            if (IsMandy)
+            {
+                cfg.MandyDir = txtVictoryDir.Text.Trim();
+            }
+            else
+            {
+                cfg.VictoryDir = txtVictoryDir.Text.Trim();
+                cfg.VictoryExe = cboExe.Text;
+            }
             cfg.DataDir = txtDataDir.Text.Trim();
             cfg.CacheDir = txtCacheDir.Text.Trim();
             cfg.SeriesS = chkSeriesS.Checked;
@@ -1995,7 +2022,7 @@ namespace ChaomiLauncher
         private void BuildUi()
         {
             Label tip = new Label();
-            tip.Text = "榜单前三移植层 + 本人仓镜像; 带 N 标签版本可下载切换, zip 覆盖前自动备份快照, 可回滚上一版; 本机保留最新 " + KeepLocal + " 个备份。";
+            tip.Text = "当前固定使用 mandy（Leonida Continued）源码自编译移植层; 运行时在本机源码目录编译, 不做下载替换。点「打开目录」查看源码位置。";
             tip.Location = new Point(12, 10);
             tip.Size = new Size(510, 30);
             this.Controls.Add(tip);
