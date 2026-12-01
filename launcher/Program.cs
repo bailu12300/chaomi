@@ -120,7 +120,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v1.7.0";
+        public const string LauncherTag = "launcher-v26.1201";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
@@ -1514,7 +1514,8 @@ namespace ChaomiLauncher
             catch (Exception ex) { Log("[DLSS/FSR 运行时打开失败] " + ex.Message); }
         }
 
-        // 解析 launcher-vX.Y.Z 为四段版本号(剥掉 launcher- 与前导 v), 自包含不依赖 ReleaseForm 的 ParseVer
+        // 版本规范: launcher-vYY.MMDD(如 v26.1201 = 2026-12-01, v26.0101 = 2026-01-01)。
+        // 剥掉 launcher- 与前导 v, 按 '.' 分段填两段可比较序值: [年份后两位, 月日 MMDD]。
         private static long[] ParseLauncherTag(string tag)
         {
             long[] v = new long[4];
@@ -1532,12 +1533,12 @@ namespace ChaomiLauncher
             return v;
         }
 
-        // remote 是否比 local 更新: 语义版本逐段比较, 不用字符串相等, 避免同包反复被判为新版
+        // remote 是否比 local 更新: 按 年份 / 月日 逐段比较, 不用字符串相等, 避免同包反复被判为新版
         private static bool IsNewer(string remoteTag, string localTag)
         {
             long[] a = ParseLauncherTag(remoteTag);
             long[] b = ParseLauncherTag(localTag);
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 2; i++)
             {
                 if (a[i] != b[i]) return a[i] > b[i];
             }

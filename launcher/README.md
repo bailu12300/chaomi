@@ -22,7 +22,7 @@ GTA6 Xbox 版 · VIctory 转译层的图形化启动器。单文件 WinForms 程
 - **手柄功能测试（XInput）**：点「手柄测试」打开独立面板，枚举 4 个 XInput 手柄序号；实时反馈摇杆 X/Y、左右扳机行程、A/B/X/Y、方向键、LB/RB、Back/Start、左右摇杆按压的按下高亮，并提供左 / 右 / 双马达振动测试与停止。轮询 10ms 一轮并缓存上一轮状态，仅在连接状态、按键位、扳机、摇杆数值发生变化时刷新界面，降低反馈迟滞与无效重绘。XInput 运行库优先加载 `xinput1_4.dll`，缺失再回退 `1_3` / `9_1_0`；当前槽掉线时自动回扫其余槽位，重连换槽后迁回在线设备并同步序号；掉线带约 150ms 迟滞抗蓝牙瞬断误判，离线时清空按键高亮与摇杆/扳机残留。状态栏显示实际加载的运行库与在线槽号。仅识别 XInput 兼容设备（Xbox 手柄、走 XInput 转换器的设备）；PS 手柄需先用 DS4Windows 等工具转为 XInput。
 - **配置记忆**：上次选择写入 exe 同目录 `config.ini`，下次打开自动回填。
 - **HAGS 检测**：读取注册表判断硬件加速 GPU 计划是否开启；未开启时提示（帧生成要求 HAGS）。
-- **版本号常驻显示**：硬件检测区右侧直接显示当前启动器版本号（如 `v1.5.0`），无需点检查更新；「检查更新」才联网比对最新版。
+- **版本号常驻显示**：硬件检测区右侧直接显示当前启动器版本号（日期规范 `vYY.MMDD`，如 `v26.1201`），无需点检查更新；「检查更新」才联网比对最新版。
 - **检查更新与自动下载替换**：点「检查更新」联网直连 GitHub 公开 Release API（**不依赖自建服务器**）；发现新版后直接下载 Release 资产到同目录 `ChaomiLauncher.new.exe`，退出启动器后由 `update.cmd` 覆盖当前 exe 并自动重启。下载失败回退到浏览器打开 Release 页面手动下载。只认 `launcher-v` 前缀的 tag，避免把仓库里其他旧 Release 误判为启动器更新；网络不可达或查不到发布时静默跳过，不阻塞启动。
 - **抖音名片弹窗**：每次打开启动器自动弹出名片窗，二维码以嵌入资源打进 exe；窗内显示昵称与抖音号，「前往抖音主页」按钮用默认浏览器打开主页。右上角抖音号也可直接点按复制。
 - **日志本地回收**：界面下方实时显示子进程输出；启动游戏 / 预热前自动回收 `logs` 目录下 `.log` / `.txt`，**总量上限 50MB**，超出按最旧删除；启动器自身日志 `launcher.log` 超 50MB 滚动归档为 `launcher.1.log`。「打开日志目录」直达移植层 `logs` 目录。
@@ -84,9 +84,9 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 发布
 
-1. 更新 `Program.cs` 里的 `LauncherTag`（与 Release tag 一致，格式 `launcher-vX.Y.Z`）。
+1. 更新 `Program.cs` 里的 `LauncherTag`（与 Release tag 一致，日期规范 `launcher-vYY.MMDD`，如 `launcher-v26.1201`）。
 2. 跑 `build.ps1` 编译。
-3. 在仓库创建 Release，tag 用 `launcher-vX.Y.Z`，上传 `bin\ChaomiLauncher.exe`。
+3. 在仓库创建 Release，tag 用 `launcher-vYY.MMDD`，上传 `bin\ChaomiLauncher.exe`。
 
 ## 文件
 
