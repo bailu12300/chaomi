@@ -37,6 +37,13 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 # 产物: .\bin\RepoWatch.exe
 ```
 
+## 手机网页版（PWA）
+
+同一套监控逻辑另提供一个零构建的静态网页，位于仓库 `docs/`：`index.html`（内联样式与脚本）、`manifest.webmanifest`、`icon.svg`，由 GitHub Pages 托管。
+
+- 手机浏览器打开站点后可「添加到主屏幕」，以独立窗口（standalone）竖屏卡片方式启动，无需安装 APK。
+- 数据源、展示字段与隐私规则与桌面版一致；网页端走匿名 GitHub 接口（60 次 / 小时），不存储任何 token。
+
 ## 可选鉴权 token
 
 匿名调用 GitHub API 限额为 60 次 / 小时。若需要更高额度，可在 exe 同目录放置 `token.txt`（首行写一个 Personal Access Token），或设置环境变量 `GH_TOKEN` / `GITHUB_TOKEN`；留空即走匿名。**程序不内置任何密钥**，`token.txt` 已在 `.gitignore` 中忽略，不会入库。
