@@ -14,3 +14,7 @@ launcher/chaomi-src.png
 # 运行时生成的自更新临时文件
 launcher/update.cmd
 launcher/*.new.exe
+
+# RepoWatch 编译产物与本地鉴权 token(二进制走 Release 分发, token 不入库)
+repowatch/bin/
+**/token.txt
