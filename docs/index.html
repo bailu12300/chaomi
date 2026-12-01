@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6feb">
+<title>RepoWatch · 仓库更新监控</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #f2f4f7; --card: #ffffff; --text: #1a1d23; --muted: #667085;
+    --line: #e6e8ec; --link: #1f6feb; --accent: #0f766e; --bad: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: var(--card); border-bottom: 1px solid var(--line);
+    padding: 12px 16px; display: flex; align-items: center; gap: 12px;
+  }
+  header .title { font-size: 17px; font-weight: 700; flex: 1; }
+  header button {
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+    border-radius: 10px; padding: 8px 16px; font-size: 14px; cursor: pointer;
+  }
+  header button:disabled { opacity: .5; }
+  #status { font-size: 12px; color: var(--muted); width: 100%; padding: 0 16px 10px; }
+  main { max-width: 720px; margin: 0 auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .card {
+    background: var(--card); border-radius: 14px; padding: 14px;
+    box-shadow: 0 1px 3px rgba(16,24,40,.08);
+  }
+  .title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+  .title-row .name { font-size: 15px; font-weight: 700; }
+  .badge { color: #2563a8; font-size: 12px; }
+  .note { color: var(--muted); font-size: 12px; margin: 4px 0; }
+  .repo-link { color: var(--link); font-size: 13px; word-break: break-all; text-decoration: none; }
+  .repo-link:active { text-decoration: underline; }
+  .meta { font-size: 13px; margin: 6px 0; }
+  .desc { color: var(--muted); font-size: 12px; margin: 4px 0; }
+  .report { margin-top: 10px; border-left: 3px solid var(--accent); padding-left: 10px; }
+  .report .rt { color: var(--accent); font-weight: 600; font-size: 13px; }
+  .row { font-size: 12.5px; color: #344054; line-height: 1.7; }
+  .row.dim { color: var(--muted); }
+  .row.vendor { color: #3557a8; }
+  .release { color: #1e3a8a; font-weight: 600; font-size: 13px; margin-top: 10px; }
+  .release-body { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 4px 0; }
+  .asset { font-size: 12.5px; color: #166534; margin: 3px 0; word-break: break-all; }
+  .asset a { color: #166534; text-decoration: none; }
+  .commits { margin-top: 10px; }
+  .commits .ct { font-weight: 600; font-size: 13px; }
+  .commits li { color: #475467; font-size: 12.5px; line-height: 1.6; }
+  .err { color: var(--bad); font-size: 12.5px; margin-top: 6px; }
+  ul { margin: 4px 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="title">RepoWatch</div>
+  <button id="refresh" type="button">刷新</button>
+</header>
+<div id="status">正在拉取仓库信息…</div>
+<main id="list"></main>
+
+<script>
+(function () {
+  'use strict';
+
+  // 监控清单: 本人仓库 + PortWatch The race 评分榜前三支持 NVIDIA 的公开可达移植层。
+  // 数据源 community.json(builds 按 lab.score 降序, byVendor 含 NVIDIA); 排名与网站 #top 页一致。
+  var REPOS = [
+    { label: '我的仓库', repo: 'bailu12300/chaomi', badge: '本人仓库', note: '启动器自留仓库', mine: true },
+    { label: 'Eikkapine AMD Build', repo: 'eikkapine/victory-amd', badge: '榜 #1 · 65.9 · NVIDIA', note: '社区测评榜第一', mine: false },
+    { label: 'foxhound', repo: 'readmet3xt-lab/foxhound', badge: '榜 #2 · 60.5 · NVIDIA', note: '社区测评榜第二', mine: false },
+    { label: 'VIctory-NVIDIA', repo: 'trustno1-coder/VIctory-NVIDIA', badge: '榜 #3 · 58.8 · NVIDIA · 上游', note: '当前本机移植层上游', mine: false }
+  ];
+
+  var GH = 'https://api.github.com/repos/';
+  var COMMUNITY = 'https://portwatch-vi.xyz/data/community.json';
+  var statusEl = document.getElementById('status');
+  var listEl = document.getElementById('list');
+  var btn = document.getElementById('refresh');
+
+  function esc(s) {
+    if (s == null) return '';
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function shortTime(iso) {
+    if (!iso) return '—';
+    if (iso.length >= 16) return iso.substring(0, 10) + ' ' + iso.substring(11, 16);
+    return iso;
+  }
+
+  function pct(ratio) {
+    var v = parseFloat(ratio);
+    if (isNaN(v)) return ratio;
+    return Math.round(v * 100) + '%';
+  }
+
+  function capitalize(s) {
+    if (!s) return s;
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
+  function h(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  async function fetchJson(url) {
+    var out = { data: null, notFound: false, error: null };
+    var resp;
+    try {
+      resp = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    } catch (ex) {
+      out.error = ex.message || 'network';
+      return out;
+    }
+    if (resp.status === 404) { out.notFound = true; return out; }
+    if (!resp.ok) { out.error = 'HTTP ' + resp.status; return out; }
+    try { out.data = await resp.json(); } catch (ex) { out.error = 'parse'; }
+    return out;
+  }
+
+  // 拉取社区测评榜, 按仓库索引报告摘要。
+  async function loadReports() {
+    var map = {};
+    var r = await fetchJson(COMMUNITY);
+    if (!r.data || !r.data.builds) return map;
+    var entries = Object.values(r.data.builds);
+    entries.forEach(function (e) {
+      if (!e || !e.repo) return;
+      var key = String(e.repo).toLowerCase();
+      if (map[key]) return;
+      var gta = e.gta || {};
+      var lab = e.lab || {};
+      var v = e.byVendor || {};
+      var nv = v.NVIDIA || {};
+      var amd = v.AMD || {};
+      var range = '';
+      if (Array.isArray(e.fpsRange) && e.fpsRange.length === 2) range = e.fpsRange[0] + '–' + e.fpsRange[1];
+      map[key] = {
+        score: lab.score != null ? String(lab.score) : '',
+        reached: lab.reached || '',
+        fps: gta.fps != null ? String(gta.fps) : '',
+        fpsRange: range,
+        fidelity: gta.render != null ? String(gta.render) : '',
+        vram: gta.vramGb != null ? String(gta.vramGb) : '',
+        ram: gta.ramGb != null ? String(gta.ramGb) : '',
+        testers: e.testers != null ? String(e.testers) : '',
+        reports: e.reports != null ? String(e.reports) : '',
+        withEvidence: e.withEvidence != null ? String(e.withEvidence) : '',
+        works: e.worksShare != null ? String(e.worksShare) : '',
+        crash: e.crashesPerHour != null ? String(e.crashesPerHour) : '',
+        nvFps: nv.fps != null ? String(nv.fps) : '',
+        amdFps: amd.fps != null ? String(amd.fps) : ''
+      };
+    });
+    return map;
+  }
+
+  async function fetchRepo(repo) {
+    var d = { notFound: false, unreachable: false, error: '', stars: '', pushed: '', archived: false,
+      description: '', hasRelease: false, relTag: '', relTime: '', relName: '', relBody: '', assets: [], commits: [] };
+
+    var repoRes = await fetchJson(GH + repo);
+    if (repoRes.notFound) { d.notFound = true; return d; }
+    if (repoRes.error) { d.unreachable = true; d.error = repoRes.error; return d; }
+    var rj = repoRes.data;
+    d.stars = rj.stargazers_count != null ? String(rj.stargazers_count) : '';
+    d.pushed = rj.pushed_at || '';
+    d.archived = !!rj.archived;
+    d.description = rj.description || '';
+
+    var relRes = await fetchJson(GH + repo + '/releases/latest');
+    if (relRes.data && !relRes.notFound) {
+      var rl = relRes.data;
+      d.hasRelease = true;
+      d.relTag = rl.tag_name || '';
+      d.relTime = rl.published_at || '';
+      d.relName = rl.name || '';
+      d.relBody = rl.body || '';
+      if (d.relBody.length > 240) d.relBody = d.relBody.substring(0, 240) + ' …';
+      (rl.assets || []).forEach(function (a) {
+        var url = a.browser_download_url || '';
+        var file = decodeURIComponent(url.substring(url.lastIndexOf('/') + 1));
+        d.assets.push({ name: file, url: url });
+      });
+    }
+
+    var cmRes = await fetchJson(GH + repo + '/commits?per_page=5');
+    if (cmRes.data && !cmRes.notFound) {
+      cmRes.data.slice(0, 5).forEach(function (c) {
+        var msg = (c.commit && c.commit.message) || '';
+        var nl = msg.indexOf('\n');
+        if (nl >= 0) msg = msg.substring(0, nl);
+        d.commits.push(msg.trim());
+      });
+    }
+    return d;
+  }
+
+  function renderCard(entry, d, rep) {
+    var card = h('div', 'card');
+    var hideAddress = entry.mine;
+
+    var titleRow = h('div', 'title-row');
+    titleRow.appendChild(h('span', 'name', entry.label));
+    titleRow.appendChild(h('span', 'badge', '[' + entry.badge + ']'));
+    card.appendChild(titleRow);
+
+    if (!hideAddress) {
+      var repoUrl = 'https://github.com/' + entry.repo;
+      var a = h('a', 'repo-link');
+      a.href = repoUrl; a.target = '_blank'; a.rel = 'noopener'; a.textContent = repoUrl;
+      card.appendChild(a);
+    }
+    if (entry.note) card.appendChild(h('div', 'note', entry.note));
+
+    if (d.notFound) {
+      card.appendChild(h('div', 'err', '仓库已下架 / 404, 无法监控更新。'));
+      listEl.appendChild(card); return;
+    }
+    if (d.unreachable) {
+      card.appendChild(h('div', 'err', '拉取失败: ' + (d.error || '网络不可达, 可点刷新重试。')));
+      listEl.appendChild(card); return;
+    }
+
+    var meta = '★ ' + d.stars + '     最近推送: ' + shortTime(d.pushed) + (d.archived ? '     [已归档]' : '');
+    card.appendChild(h('div', 'meta', meta));
+    if (d.description) card.appendChild(h('div', 'desc', d.description));
+
+    if (rep && rep.score !== '') {
+      var rb = h('div', 'report');
+      var rt = h('div', 'rt', '测评报告' + (rep.reached ? '  ·  ' + capitalize(rep.reached) : ''));
+      rb.appendChild(rt);
+
+      var l1 = [];
+      if (rep.score) l1.push('评分 ' + rep.score + ' 分');
+      if (rep.fps) l1.push(rep.fps + ' fps' + (rep.fpsRange ? ' (' + rep.fpsRange + ')' : ''));
+      if (l1.length) rb.appendChild(h('div', 'row', l1.join('    ')));
+
+      var l2 = [];
+      if (rep.fidelity) l2.push('画面保真 ' + pct(rep.fidelity));
+      if (rep.vram) l2.push('显存 ' + rep.vram + ' GB');
+      if (rep.ram) l2.push('内存 ' + rep.ram + ' GB');
+      if (l2.length) rb.appendChild(h('div', 'row dim', l2.join('    ')));
+
+      var l3 = [];
+      if (rep.works) l3.push('可用率 ' + pct(rep.works));
+      if (rep.crash) l3.push('崩溃 ' + rep.crash + ' 次/时');
+      if (rep.reports) l3.push(rep.reports + ' 份报告' + (rep.withEvidence ? ' · ' + rep.withEvidence + ' 有证据' : ''));
+      if (l3.length) rb.appendChild(h('div', 'row dim', l3.join('    ')));
+
+      var l4 = [];
+      if (rep.nvFps) l4.push('NVIDIA ' + rep.nvFps + ' fps');
+      if (rep.amdFps) l4.push('AMD ' + rep.amdFps + ' fps');
+      if (l4.length) rb.appendChild(h('div', 'row vendor', l4.join('    ')));
+
+      card.appendChild(rb);
+    }
+
+    if (d.hasRelease) {
+      card.appendChild(h('div', 'release', '最新 Release:  ' + d.relTag + '    (' + shortTime(d.relTime) + ')'));
+      if (!hideAddress) {
+        var relUrl = 'https://github.com/' + entry.repo + '/releases/latest';
+        var ra = h('a', 'repo-link');
+        ra.href = relUrl; ra.target = '_blank'; ra.rel = 'noopener'; ra.textContent = relUrl;
+        card.appendChild(ra);
+      }
+      if (d.relName) card.appendChild(h('div', 'desc', d.relName));
+      if (d.relBody) card.appendChild(h('div', 'release-body', d.relBody));
+      d.assets.forEach(function (a) {
+        var div = h('div', 'asset');
+        if (hideAddress) {
+          div.textContent = '· 资产: ' + a.name;
+        } else {
+          var al = h('a');
+          al.href = a.url; al.target = '_blank'; al.rel = 'noopener';
+          al.textContent = '· 下载: ' + a.name;
+          div.appendChild(al);
+        }
+        card.appendChild(div);
+      });
+    } else {
+      card.appendChild(h('div', 'desc', '暂无正式 Release。'));
+    }
+
+    if (d.commits.length) {
+      var cm = h('div', 'commits');
+      cm.appendChild(h('div', 'ct', '近期提交:'));
+      var ul = h('ul');
+      d.commits.forEach(function (c) { ul.appendChild(h('li', null, c)); });
+      cm.appendChild(ul);
+      card.appendChild(cm);
+    }
+
+    listEl.appendChild(card);
+  }
+
+  async function refreshAll() {
+    btn.disabled = true;
+    statusEl.textContent = '正在拉取仓库信息…';
+    listEl.innerHTML = '';
+    var reports;
+    try { reports = await loadReports(); } catch (ex) { reports = {}; }
+
+    for (var i = 0; i < REPOS.length; i++) {
+      var entry = REPOS[i];
+      var data;
+      try { data = await fetchRepo(entry.repo); }
+      catch (ex) { data = { unreachable: true, error: ex.message, notFound: false, assets: [], commits: [] }; }
+      var rep = reports[entry.repo.toLowerCase()] || null;
+      renderCard(entry, data, rep);
+    }
+
+    var now = new Date();
+    var hh = String(now.getHours()).padStart(2, '0');
+    var mm = String(now.getMinutes()).padStart(2, '0');
+    var ss = String(now.getSeconds()).padStart(2, '0');
+    statusEl.textContent = '更新于 ' + hh + ':' + mm + ':' + ss;
+    btn.disabled = false;
+  }
+
+  btn.addEventListener('click', refreshAll);
+  refreshAll();
+})();
+</script>
+</body>
+</html>

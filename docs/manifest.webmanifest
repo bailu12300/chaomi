@@ -1,0 +1,14 @@
+{
+  "name": "RepoWatch",
+  "short_name": "RepoWatch",
+  "description": "仓库更新监控: 最新 Release、近期提交与社区测评摘要",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f2f4f7",
+  "theme_color": "#1f6feb",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
