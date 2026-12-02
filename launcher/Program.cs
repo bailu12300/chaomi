@@ -1,5 +1,5 @@
 // =====================================================================
-//  ChaomiLauncher — GTA6 Xbox 版 · VIctory 转译层 图形启动器
+//  ChaomiLauncher-Darner — GTA6 Xbox 版 · Darner 转译层 图形启动器(空壳副本, 待包裹 Darner runtime)
 //  单文件 WinForms，.NET Framework 4.x 自带运行库，免安装免额外环境。
 //  编译: 见同目录 build.ps1 (系统自带 csc.exe)
 //
@@ -25,7 +25,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace ChaomiLauncher
+namespace DarnerLauncher
 {
     // ---------------------------- 配置(纯文本 key=value) ----------------------------
     public class LauncherConfig
@@ -36,25 +36,24 @@ namespace ChaomiLauncher
         // mandy(Leonida Continued) 移植层目录; 留空=启动器 exe 同目录下便携子文件夹 mandy\(绿色整包随包携带)。
         // 仅开发机/手动指定时填绝对路径, 该目录存在才覆盖便携默认。
         public string MandyDir = "";
-        // 移植层类型: "mandy"(源码自编译, Leonida runtime) / "victory"(旧 victory.exe 线, 后备)。
-        public string PortKind = "mandy";
+        // 移植层类型: "darner"(Darner runtime 副本壳, 待接入) / "mandy" / "victory"。
+        public string PortKind = "darner";
         public string DataDir = "";
         public string CacheDir = "";
-        public bool SeriesS = true;
-        public string Res = "720";
-        public string Dlss = "performance";
+        // 主机固定 Series X; 分辨率对齐 Darner --res 枚举: 1080to1440 / 1440 / 4k。
+        public string Res = "1440";
+        public string Dlss = "off";
         public bool FrameGen = false;
         public string FgType = "auto";
         public int FgX = 2;
-        // 光线追踪: off=关闭 / software=软件结构构建(-RayTracing, LEONIDA_BVH_BUILDER) / hwrt=DXR1.1 硬件光追 trial(-HardwareRT, LEONIDA_HW_RT)。
-        // 光追与帧生成互斥: 脚本侧检测到 BVH/HW_RT 且开了插帧时会移除帧生成。
+        // 光线追踪: off=关闭 / software=软件结构构建 / hwrt=DXR1.1 硬件光追 trial(Darner 键位待接)。
         public string RayTracing = "off";
         // PrecompileAll: 管线预热编全部历史创建过的管线(warm 不带 --used); 不勾则只编此前实际绘制到的 early 清单(warm --used, 快速档)。
         // 默认全量覆盖已知管线(不只用过的那一小部分); 全量首次很慢、占 GB 级磁盘, 从未绘制到的管线不进管线库, 仅落驱动缓存。
         public bool PrecompileAll = true;
         public int TextureRoom = 60;
         public bool Preload = false;
-        // 游戏内面板: ShowPanel=启动即显示 F3 统计面板(LEONIDA_PANEL); ShowFpsLine=顶部 FPS 行(LEONIDA_FPS_LINE)。
+        // 游戏内面板: ShowPanel=F3 统计面板(DARNER_PANEL); ShowFpsLine=顶部 FPS 行(DARNER_FPS_LINE)。
         public bool ShowPanel = false;
         public bool ShowFpsLine = false;
         public int Fps = 25;
@@ -85,13 +84,13 @@ namespace ChaomiLauncher
             return 30;
         }
 
-        // 分辨率四档: 720 / 1080(1k) / 1440(2k) / 2160(4k); 旧配置的 4k、1080to1440 归一化到新档, 非法回退 720。
+        // Series X 分辨率对齐 Darner --res 枚举: 1080to1440 / 1440 / 4k; 旧配置的 720/1080/2160 归一化到对应档, 非法回退 1440。
         public static string NormalizeRes(string v)
         {
-            if (v == "1080" || v == "1440" || v == "2160" || v == "720") return v;
-            if (v == "4k") return "2160";
-            if (v == "1080to1440") return "1080";
-            return "720";
+            if (v == "1080to1440" || v == "1440" || v == "4k") return v;
+            if (v == "720" || v == "1080") return "1080to1440";
+            if (v == "2160") return "4k";
+            return "1440";
         }
 
         public static LauncherConfig Load(string path)
@@ -115,7 +114,6 @@ namespace ChaomiLauncher
                     case "PortKind": c.PortKind = v; break;
                     case "DataDir": c.DataDir = v; break;
                     case "CacheDir": c.CacheDir = v; break;
-                    case "SeriesS": c.SeriesS = (v == "1"); break;
                     case "Res": c.Res = NormalizeRes(v); break;
                     case "Dlss": c.Dlss = v; break;
                     case "FrameGen": c.FrameGen = (v == "1"); break;
@@ -140,7 +138,7 @@ namespace ChaomiLauncher
         public void Save(string path)
         {
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("# ChaomiLauncher 配置(自动生成, 可手改)");
+            sb.AppendLine("# ChaomiLauncher-Darner 配置(自动生成, 可手改)");
             sb.AppendLine("GameDir=" + GameDir);
             sb.AppendLine("VictoryDir=" + VictoryDir);
             sb.AppendLine("VictoryExe=" + VictoryExe);
@@ -148,7 +146,6 @@ namespace ChaomiLauncher
             sb.AppendLine("PortKind=" + PortKind);
             sb.AppendLine("DataDir=" + DataDir);
             sb.AppendLine("CacheDir=" + CacheDir);
-            sb.AppendLine("SeriesS=" + (SeriesS ? "1" : "0"));
             sb.AppendLine("Res=" + Res);
             sb.AppendLine("Dlss=" + Dlss);
             sb.AppendLine("FrameGen=" + (FrameGen ? "1" : "0"));
@@ -172,7 +169,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v26.1202.012";
+        public const string LauncherTag = "launcher-v26.1203.001";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 启动器日志: 单文件达 500MB 即滚动轮转, 保留 5 份归档; 内容完整落盘不截断、不上传。
@@ -210,7 +207,7 @@ namespace ChaomiLauncher
         private ComboBox cboExe;
         private Label lblExeVer, lblDirLabel, lblExeLabel;
         // 画质控件
-        private CheckBox chkSeriesS, chkFrameGen, chkPreload, chkShowPanel, chkShowFpsLine, chkPrecompileAll;
+        private CheckBox chkFrameGen, chkPreload, chkShowPanel, chkShowFpsLine, chkPrecompileAll;
         private ComboBox cboRes, cboDlss, cboFgType, cboFgX, cboTexture, cboFps, cboRayTracing;
         private bool uiLoading;
         private Label lblGpu, lblHags, lblFgNote, lblKeyHint;
@@ -249,12 +246,11 @@ namespace ChaomiLauncher
                 if (found != null) cfg.GameDir = found;
             }
             DetectHardware();
-            // 首次启动(无本地配置)给低配套默认: 720p / performance / 关插帧 / 纹理 60 / 25 帧; 已有配置尊重用户手选, 不覆盖
+            // 首次启动(无本地配置)给低配套默认: 1080to1440 / 关 DLSS / 关插帧 / 纹理 60 / 25 帧; 已有配置尊重用户手选, 不覆盖
             if (firstRun)
             {
-                cfg.Res = "720";
-                cfg.SeriesS = true;
-                cfg.Dlss = "performance";
+                cfg.Res = "1080to1440";
+                cfg.Dlss = "off";
                 cfg.FrameGen = false;
                 cfg.FgType = "auto";
                 cfg.FgX = 2;
@@ -534,7 +530,7 @@ namespace ChaomiLauncher
         // ---------------------------- UI 搭建 ----------------------------
         private void BuildUi()
         {
-            this.Text = "ChaomiLauncher · GTA6 Xbox 移植启动器";
+            this.Text = "ChaomiLauncher-Darner · GTA6 Xbox 移植启动器";
             this.Width = 1000;
             this.Height = 860;
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -634,7 +630,7 @@ namespace ChaomiLauncher
             b2.Click += delegate { BrowseVictory(); };
             py += 38;
 
-            // 移植层已固化 mandy: 运行时固定 leonida.exe, 不再提供下拉切换/版本标注, 该行不占位。
+            // 移植层已固化 Darner: 运行时固定 darner-heap-twin-reflections.exe, 不再提供下拉切换/版本标注, 该行不占位。
             lblExeLabel = RowLabel("运行时", 16, py);
             lblExeLabel.Visible = false;
             cboExe = new ComboBox();
@@ -765,22 +761,12 @@ namespace ChaomiLauncher
             _parent = gbQ;
             int qy = 30;
 
-            RowLabel("主机档位", 16, qy);
-            chkSeriesS = new CheckBox();
-            chkSeriesS.Text = "Series S(输出 1080; 随分辨率自动配对: 720/1080→S, 1440/2160→X)";
-            chkSeriesS.Location = new Point(172, qy + 2);
-            chkSeriesS.Width = 520;
-            gbQ.Controls.Add(chkSeriesS);
-            qy += 38;
-
-            cboRes = AddCombo("输出分辨率", 172, qy, new string[] { "720", "1080", "1440", "2160" },
+            cboRes = AddCombo("输出分辨率", 172, qy, new string[] { "1080to1440", "1440", "4k" },
                 new string[] {
-                    "720p · 1280×720 缩放渲染(显存 5–6GB, 低配首选)",
-                    "1080p(1k) · 原生 1920×1080(显存 7–8GB)",
-                    "1440p(2k) · 原生 2560×1440(显存 10–12GB)",
-                    "2160p(4k) · 原生 3840×2160(显存 12GB+)"
+                    "1080→1440 · 场景 1920×1080, 标题放大到 1440(显存 7–8GB)",
+                    "1440p · 原生 2560×1440(显存 10–12GB)",
+                    "4K · 原生 3840×2160(显存 12GB+)"
                 });
-            cboRes.SelectedIndexChanged += ResChanged;
             qy += 38;
 
             cboDlss = AddCombo("DLSS 超分", 172, qy, new string[] { "off", "performance", "balanced", "quality", "ultraperformance", "dlaa" },
@@ -895,7 +881,7 @@ namespace ChaomiLauncher
             btnAbout.Text = "关于";
             btnAbout.Location = new Point(16, 236);
             btnAbout.Size = new Size(108, 32);
-            btnAbout.Click += delegate { MessageBox.Show(this, "ChaomiLauncher\n版本 " + LauncherTag.Replace("launcher-", ""), "关于"); };
+            btnAbout.Click += delegate { MessageBox.Show(this, "ChaomiLauncher-Darner\n版本 " + LauncherTag.Replace("launcher-", ""), "关于"); };
             gbHw.Controls.Add(btnAbout);
 
             Button btnPromo = new Button();
@@ -1027,8 +1013,8 @@ namespace ChaomiLauncher
                 lblExeLabel.Text = "运行时";
                 txtVictoryDir.Text = RuntimeDir();
                 cboExe.Items.Clear();
-                cboExe.Items.Add("leonida.exe");
-                cboExe.Text = "leonida.exe";
+                cboExe.Items.Add("darner-heap-twin-reflections.exe");
+                cboExe.Text = "darner-heap-twin-reflections.exe";
             }
             else
             {
@@ -1039,10 +1025,8 @@ namespace ChaomiLauncher
                 cboExe.Text = cfg.VictoryExe;
             }
             RefreshExeVer();
-            // 分辨率归一化; 主机档位随分辨率配对(720/1080→S, 1440/2160→X)
+            // 分辨率归一化到 Darner Series X --res 枚举
             cfg.Res = LauncherConfig.NormalizeRes(cfg.Res);
-            cfg.SeriesS = ResolvesSeriesS(cfg.Res);
-            chkSeriesS.Checked = cfg.SeriesS;
             SelectCombo(cboRes, cfg.Res);
             SelectCombo(cboDlss, cfg.Dlss);
             chkFrameGen.Checked = cfg.FrameGen;
@@ -1128,14 +1112,6 @@ namespace ChaomiLauncher
             }
         }
 
-        // 切分辨率: 联动主机档位勾选到移植层可接受的 Profile(720/1080→Series S, 1440/2160→Series X)。
-        private void ResChanged(object sender, EventArgs e)
-        {
-            if (uiLoading) return;
-            chkSeriesS.Checked = ResolvesSeriesS(ComboValue(cboRes));
-            ApplyLock();
-        }
-
         private void ApplyLock()
         {
             bool fg = chkFrameGen.Checked;
@@ -1214,7 +1190,7 @@ namespace ChaomiLauncher
             string exe = cboExe.Text.Trim();
             if (IsMandy)
             {
-                lblExeVer.Text = "Leonida 便携整包";
+                lblExeVer.Text = "Darner 便携整包";
                 lblExeVer.ForeColor = Color.DarkGreen;
                 return;
             }
@@ -1287,7 +1263,6 @@ namespace ChaomiLauncher
             cfg.DataDir = txtDataDir.Text.Trim();
             cfg.CacheDir = txtCacheDir.Text.Trim();
             cfg.Res = LauncherConfig.NormalizeRes(ComboValue(cboRes));
-            cfg.SeriesS = ResolvesSeriesS(cfg.Res); // 以分辨率配对为准, 配合移植层避免渲染高度超过输出高度被拦截
             cfg.Dlss = ComboValue(cboDlss);
             cfg.FrameGen = chkFrameGen.Checked;
             cfg.RayTracing = LauncherConfig.NormalizeRayTracing(ComboValue(cboRayTracing));
@@ -1317,13 +1292,13 @@ namespace ChaomiLauncher
             get { return true; }
         }
 
-        // 便携移植层目录: 启动器 exe 同目录下的 mandy\ 子文件夹(绿色整包随包携带, 解压即玩)。
+        // 便携移植层目录: 启动器 exe 同目录下的 darner\ 子文件夹(绿色整包随包携带, 解压即玩)。
         private string PortableMandyDir()
         {
-            return Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "mandy");
+            return Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "darner");
         }
 
-        // 实际使用的移植层目录: 配置里显式填了绝对路径且该目录存在才覆盖; 否则回退便携 mandy 目录。
+        // 实际使用的移植层目录: 配置里显式填了绝对路径且该目录存在才覆盖; 否则回退便携 darner 目录。
         private string RuntimeDir()
         {
             string cfgDir = (cfg.MandyDir ?? "").Trim();
@@ -1331,20 +1306,22 @@ namespace ChaomiLauncher
             return PortableMandyDir();
         }
 
+        // Darner 便携包启动脚本(Run.ps1); 启动器直调主程序, 此处仅作完整性/日志参照。
         private string MandyPlayScript()
         {
-            return Path.Combine(RuntimeDir(), "scripts", "play-d3d12.ps1");
+            return Path.Combine(RuntimeDir(), "Run.ps1");
         }
 
+        // Darner 主程序(heap-twin-reflections)。
         private string MandyRuntimeExe()
         {
-            return Path.Combine(RuntimeDir(), "d3d12", "target", "diag", "leonida.exe");
+            return Path.Combine(RuntimeDir(), "darner-heap-twin-reflections.exe");
         }
 
-        // F1 菜单持久化文件: 内层 play-nvidia.ps1 启动时读取并覆盖默认设置。
+        // F1 菜单持久化文件: 运行时启动读取并覆盖默认设置。
         private string MandyMenuSettingsFile()
         {
-            return Path.Combine(RuntimeDir(), "d3d12", "leonida-settings.txt");
+            return Path.Combine(RuntimeDir(), "darner-settings.txt");
         }
 
         // 把面板 / 顶部 FPS 行开关写进 F1 持久化文件; 关闭则移除对应键(等价 unset)。
@@ -1367,21 +1344,14 @@ namespace ChaomiLauncher
                         existing[t.Substring(0, eq).Trim()] = t.Substring(eq + 1).Trim();
                     }
                 }
-                SetMenuSetting(existing, "LEONIDA_PANEL", cfg.ShowPanel);
-                SetMenuSetting(existing, "LEONIDA_FPS_LINE", cfg.ShowFpsLine);
-                // 渲染帧上限: 移植层读 LEONIDA_FPS_CAP, unset=跟随标题(60), 0=不限速, n=锁 n fps。
-                // 界面 1000 档=不限速, 映射成 0; 其余档位直接下发。此前 mandy 线漏下发, 帧率上限形同虚设。
+                SetMenuSetting(existing, "DARNER_PANEL", cfg.ShowPanel);
+                SetMenuSetting(existing, "DARNER_FPS_LINE", cfg.ShowFpsLine);
+                // 渲染帧上限: Darner 读 DARNER_MENU_FPS, 1000=不限速, 120/60/30=锁档。
                 int fpsCap = LauncherConfig.NormalizeFps(cfg.Fps);
-                existing["LEONIDA_FPS_CAP"] = fpsCap == 1000 ? "0" : fpsCap.ToString();
-                // 高 draws 场景: 槽位等待不持提交锁(上游 9000-11000 draws/frame 实测帧 92.7→68.1ms)。
-                existing["LEONIDA_DYNAMIC_WAIT"] = "1";
-                // 纹理占比: 按界面档位下发移植层(60/70/80, 移植层 clamp 50-97); 默认 90 对 8GB 卡偏激进,
-                // 容易占满显存触发 card has no room 与卡顿, 低配走界面保守档。
-                existing["LEONIDA_TEXTURE_ROOM_PERCENT"] = LauncherConfig.NormalizeTextureRoom(cfg.TextureRoom).ToString();
-                // 管线 book 常开: 把进游戏创建过的管线记进 known-*.bin, 供后续 warm 预编。
-                // 上游脚本仅在非 -NoPrecompile 时写该开关, 而启动器传了 -NoPrecompile 编排预热,
-                // 导致 book 一直没开、known 清单为空、warm 读到 0 pipelines known 无管线可编; 这里兜底常开。
-                existing["LEONIDA_PIPELINE_BOOK"] = "1";
+                existing["DARNER_MENU_FPS"] = fpsCap.ToString();
+                // 纹理: Darner 走 DARNER_TEXTURE_QUALITY 质量档(full/high/medium/half/low), 与 mandy
+                // 纹理占比口径不同, 本轮不映射; 显存占用由运行时默认档与 --set 基线控制, 待后续接 UI。
+                // 管线 book(DARNER_PIPELINE_BOOK) 走进程环境变量下发, 不写此设置文件。
                 var sb = new StringBuilder();
                 foreach (var kv in existing) sb.AppendLine(kv.Key + "=" + kv.Value);
                 File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
@@ -1394,14 +1364,16 @@ namespace ChaomiLauncher
             if (on) d[key] = "1"; else d.Remove(key);
         }
 
-        // 移植层包完整性自检: 运行时 exe / Agility SDK / 启动脚本在位。
+        // 移植层包完整性自检: 主程序 / 启动脚本在位。D3D12Core / DLSS / FSR 运行时首次运行由
+        // get-d3d12 / get-dlss / get-fsr 子命令联网拉取, 不随包携带, 此处不做硬检查。
         private bool MandyPackageReady(out string why)
         {
             why = "";
-            if (!File.Exists(MandyRuntimeExe())) { why = "缺少运行时 leonida.exe: " + MandyRuntimeExe(); return false; }
-            string agility = Path.Combine(RuntimeDir(), "d3d12", "target", "diag", "D3D12", "D3D12Core.dll");
-            if (!File.Exists(agility)) { why = "缺少 Agility SDK D3D12Core.dll(Win10 需新版 D3D12 运行时)"; return false; }
+            if (!File.Exists(MandyRuntimeExe())) { why = "缺少 Darner 主程序: " + MandyRuntimeExe(); return false; }
             if (!File.Exists(MandyPlayScript())) { why = "缺少启动脚本: " + MandyPlayScript(); return false; }
+            // Win10 自带 D3D12 只到 SM 6.5, 翻译 shader 需 6.6; 旁侧 Agility SDK 1.614 是必需运行时。
+            string agility = Path.Combine(RuntimeDir(), "D3D12", "D3D12Core.dll");
+            if (!File.Exists(agility)) { why = "缺少 Agility SDK 运行时: " + agility + "（Win10 需 D3D12Core 1.614）"; return false; }
             return true;
         }
 
@@ -1477,9 +1449,8 @@ namespace ChaomiLauncher
 
             List<string> args = new List<string>();
             args.Add("play");
-            if (cfg.SeriesS) args.Add("--series-s");
-            // 上游 --res 只认 1440/1080to1440/4k; 原生 720p 用占位档 + NATIVE_SIZE 覆盖输出尺寸
-            string resArg = cfg.Res == "720" ? "1440" : cfg.Res;
+            // 上游 --res 只认 1440/1080to1440/4k
+            string resArg = cfg.Res;
             args.Add("--res"); args.Add(resArg);
             args.Add("--dlss"); args.Add(dlss);
 
@@ -1550,9 +1521,10 @@ namespace ChaomiLauncher
             catch { return false; }
         }
 
+        // Darner 线日志独立落 %LOCALAPPDATA%\Darner\logs, 不与 mandy/victory 线共用旧 VictoryDir\logs。
         private string LogsDir()
         {
-            return Path.Combine(cfg.VictoryDir, "logs");
+            return Path.Combine(DefaultMandyRoot(), "logs");
         }
 
         private string LauncherLogPath()
@@ -1660,7 +1632,7 @@ namespace ChaomiLauncher
 
                 string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 string stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
-                string zip = Path.Combine(desktop, "chaomi-logs-" + stamp + ".zip");
+                string zip = Path.Combine(desktop, "darner-logs-" + stamp + ".zip");
                 if (File.Exists(zip)) File.Delete(zip);
 
                 using (ZipArchive archive = ZipFile.Open(zip, ZipArchiveMode.Create))
@@ -1851,12 +1823,12 @@ namespace ChaomiLauncher
                 }
                 if (!File.Exists(MandyPlayScript()))
                 {
-                    Log("[错误] 找不到 mandy 启动脚本: " + MandyPlayScript());
+                    Log("[错误] 找不到 Darner 启动脚本: " + MandyPlayScript());
                     return false;
                 }
                 if (!File.Exists(MandyRuntimeExe()))
                 {
-                    Log("[错误] 找不到运行时 leonida.exe: " + MandyRuntimeExe());
+                    Log("[错误] 找不到 Darner 主程序: " + MandyRuntimeExe());
                     return false;
                 }
                 return true;
@@ -1968,107 +1940,78 @@ namespace ChaomiLauncher
             // 启动前把面板/FPS 行开关同步进 F1 持久化文件。
             SyncMandyMenuSettings();
 
-            // 清残留 leonida 实例, 避免重复实例
+            // 清残留 Darner 实例, 避免重复实例
             try
             {
-                foreach (Process p in Process.GetProcessesByName("leonida"))
+                foreach (Process p in Process.GetProcessesByName("darner-heap-twin-reflections"))
                 {
                     try { p.Kill(); } catch { }
                 }
             }
             catch { }
 
-            List<string> ps = new List<string>();
-            ps.Add("-NoProfile");
-            ps.Add("-ExecutionPolicy");
-            ps.Add("Bypass");
-            ps.Add("-File");
-            ps.Add("\"" + MandyPlayScript() + "\"");
-            ps.Add("-Game");
-            ps.Add("\"" + cfg.GameDir + "\"");
+            string gameExe = Path.Combine(cfg.GameDir, "game_scarlett_master.exe");
+            List<string> args = new List<string>();
+            args.Add("play");
+            args.Add(gameExe);
 
-            // 数据/缓存目录: 留空交脚本默认(%LOCALAPPDATA%\Leonida\d3d12), 其下派生 cache-2 / data。
-            // 预热缓存单独填写时走 -Cache 落到指定盘, 与存档 data 目录分离。
-            if (cfg.DataDir.Trim().Length > 0) { ps.Add("-Data"); ps.Add("\"" + cfg.DataDir.Trim() + "\""); }
-            // 预热缓存: 留空由启动器解析到游戏同盘默认目录, 一并传给脚本, 避免其落系统盘默认。
-            ps.Add("-Cache"); ps.Add("\"" + MandyCacheRoot() + "\"");
+            // 主机固定 Series X; 分辨率直接对齐 Darner --res 枚举(1080to1440/1440/4k), 不经中文档映射。
+            args.Add("--res"); args.Add(cfg.Res);
 
-            // 主机档位随分辨率配对: 720/1080→Series S(输出 1080), 1440/2160→Series X(输出 1440/4K), 配合移植层避免渲染高度超过输出高度被拦截
-            if (ResolvesSeriesS(cfg.Res)) ps.Add("-SeriesS"); else ps.Add("-SeriesX");
-
-            // DLSS 超分: 仅传脚本枚举内的预设; off/ultraperformance/dlaa 不在枚举, 不传(无 DLSS 文件时画面拉伸)。
-            // 注意: -Dlss 自己定渲染高度, 生效时不能再带 -Resolution(脚本会拒绝/冲突)。
+            // DLSS 超分: 显式下发档位; off 也必须带 --dlss off。否则 Darner 回退默认 quality,
+            // 在本机无 Streamline/DLSS 文件时弹出 "Download them now? [Y/n]" 交互提问,
+            // 子进程 stdin 无输入永久阻塞 —— 表现为进程僵死、不建 play 日志、不加载镜像。
             string dlss = MandyDlss();
-            if (dlss.Length > 0) { ps.Add("-Dlss"); ps.Add(dlss); }
-            else
-            {
-                if (!HasDlssRuntime() && cfg.Dlss != "off")
-                    Log("[提示] 本机无 DLSS 运行时文件, 已忽略超分档, 按原生分辨率渲染(画面拉伸); 需超分请先运行 d3d12\\Get-NVIDIA-DLSS.cmd。");
-                // 分辨率: 仅传脚本枚举内的四档
-                string res = MandyResolution();
-                if (res.Length > 0) { ps.Add("-Resolution"); ps.Add(res); }
-            }
+            if (dlss.Length == 0) dlss = "off";
+            args.Add("--dlss"); args.Add(dlss);
 
-            // 帧生成: 运行时以移植层是否携带为准, 不带就降级关闭, 启动器不下载补 DLL。
-            //   有 Streamline → DLSS 帧生成; 无 Streamline 但有 AMD FSR3 DLL → FSR3 插帧; 都没有 → 关闭。
+            // 帧生成: 2..6; 后端类型 auto/dlss/fsr/fsr4。
             if (cfg.FrameGen)
             {
-                if (HasStreamlineRuntime())
-                {
-                    ps.Add("-FrameGen"); ps.Add(cfg.FgX.ToString());
-                }
-                else if (HasFsrRuntime())
-                {
-                    ps.Add("-FsrFrameGen");
-                }
-                else
-                {
-                    Log("[提示] 移植层未携带 Streamline / FSR3 插帧运行时, 帧生成已关闭(不补下载 DLL)。");
-                    ps.Add("-NoFrameGen");
-                }
-            }
-            else { ps.Add("-NoFrameGen"); }
-
-            // 光线追踪: off 不传; software → -RayTracing(软件 BVH 构建, LEONIDA_BVH_BUILDER);
-            // hwrt → -HardwareRT(DXR1.1 硬件光追 trial, LEONIDA_HW_RT)。互斥兜底在内层脚本:
-            // BVH/HW_RT 且开了帧生成时会移除帧生成, 这里只做下发与日志提示。
-            if (cfg.RayTracing == "software")
-            {
-                ps.Add("-RayTracing");
-                if (cfg.FrameGen) Log("[提示] 已启用软件光追: 光追与插帧互斥, 运行时会关闭帧生成。");
-            }
-            else if (cfg.RayTracing == "hwrt")
-            {
-                ps.Add("-HardwareRT");
-                if (cfg.FrameGen) Log("[提示] 已启用硬件光追 trial: 光追与插帧互斥, 运行时会关闭帧生成。");
+                args.Add("--framegen"); args.Add(cfg.FgX.ToString());
+                args.Add("--fg-type"); args.Add(cfg.FgType);
             }
 
-            // 预热已由启动器直接编排(着色器 shaders → 管线 warm), 脚本不再内部预编译。
-            ps.Add("-NoPrecompile");
-            // runtime stderr(info 帧时间 / 槽位等待 / 显存占用行)落 %LOCALAPPDATA%\Leonida\logs\play-*.log, 便于回看定位。
-            ps.Add("-Log");
+            // 帧率上限: 1000=不限速。
+            int fpsCap = LauncherConfig.NormalizeFps(cfg.Fps);
+            args.Add("--fps"); args.Add(fpsCap.ToString());
 
-            string argLine = string.Join(" ", ps);
-            Log("=== 启动游戏(mandy / Leonida) ===");
-            Log(MandyPlayScript() + " " + argLine);
+            // Darner 基线开关(对照包内 Run.ps1 实测选项)。
+            args.Add("--set"); args.Add("DARNER_HEAP_TWIN=1");
+            args.Add("--set"); args.Add("DARNER_CBV_ALIGN=1");
+            args.Add("--set"); args.Add("DARNER_FULLSCREEN=1");
+            args.Add("--set"); args.Add("DARNER_HW_RT=0");
+
+            // 光追: Darner 键位待接, 本轮 off 默认不下发。
+            if (cfg.RayTracing != "off")
+                Log("[提示] 光追档位(" + cfg.RayTracing + ")暂未接下发, 按关闭处理。");
+
+            if (cfg.Preload) args.Add("--preload");
+
+            string argLine = string.Join(" ", args.Select(a => "\"" + a + "\""));
+            Log("=== 启动游戏(Darner) ===");
+            Log(MandyRuntimeExe() + " " + argLine);
 
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = "powershell.exe";
+                psi.FileName = MandyRuntimeExe();
                 psi.Arguments = argLine;
-                psi.WorkingDirectory = RuntimeDir();
+                psi.WorkingDirectory = cfg.GameDir;
                 psi.UseShellExecute = false;
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
+                // stdin 接到匿名管道(非控制台): Darner 的 DLSS/FSR/MFG 下载提问在非终端下
+                // 自动跳过, 不会因等待交互输入而 read_line 阻塞。
+                psi.RedirectStandardInput = true;
                 // 与预热/warm 段对齐: 进游戏进程也用同一缓存根/数据根/游戏目录, 否则运行时把管线库和
                 // book 记进默认目录, warm 在启动器指定的缓存根读不到, 闭环断裂。
-                psi.EnvironmentVariables["LEONIDA_GAME_DIR"] = cfg.GameDir;
-                psi.EnvironmentVariables["LEONIDA_CACHE_DIR"] = MandyCacheRoot();
-                psi.EnvironmentVariables["LEONIDA_DATA_DIR"] = Path.Combine(MandyDataDir(), "data");
-                // 管线 book 记录常开(known.rs 读进程环境变量): 把进游戏创建过的管线记进 known-*.bin,
-                // 供退出后/下次 warm 预编。脚本内部仅在非 -NoPrecompile 时写该开关, 启动器传了 -NoPrecompile, 这里兜底。
-                psi.EnvironmentVariables["LEONIDA_PIPELINE_BOOK"] = "1";
+                psi.EnvironmentVariables["DARNER_HOME"] = Path.Combine(RuntimeDir(), "profile");
+                psi.EnvironmentVariables["DARNER_GAME_DIR"] = cfg.GameDir;
+                psi.EnvironmentVariables["DARNER_CACHE_DIR"] = MandyCacheRoot();
+                psi.EnvironmentVariables["DARNER_DATA_DIR"] = Path.Combine(MandyDataDir(), "data");
+                // 管线 book 记录常开: 把进游戏创建过的管线记进 known-*.bin, 供退出后/下次 warm 预编。
+                psi.EnvironmentVariables["DARNER_PIPELINE_BOOK"] = "1";
 
                 Process p = new Process();
                 p.StartInfo = psi;
@@ -2083,25 +2026,6 @@ namespace ChaomiLauncher
             catch (Exception ex)
             {
                 Log("[启动失败] " + ex.Message);
-            }
-        }
-
-        // 分辨率档对应的移植层主机 Profile: 720/1080 走 Series S(输出 1080), 1440/2160 走 Series X(输出 1440/4K)。
-        private bool ResolvesSeriesS(string res)
-        {
-            return res == "720" || res == "1080";
-        }
-
-        // 启动器分辨率档 → mandy 脚本 -Resolution 枚举(2160/1440/1080/720/540/480)。
-        private string MandyResolution()
-        {
-            switch (cfg.Res)
-            {
-                case "720": return "720";
-                case "1080": return "1080";
-                case "1440": return "1440";
-                case "2160": return "2160";
-                default: return "";
             }
         }
 
@@ -2135,18 +2059,17 @@ namespace ChaomiLauncher
                 && File.Exists(Path.Combine(dir, "amd_fidelityfx_framegeneration_dx12.dll"));
         }
 
-        // 启动器 DLSS 预设 → mandy 脚本 -Dlss 枚举(quality/balanced/performance/ultra)。
-        // 本机无 DLSS 运行时文件时返回空: 不传 -Dlss, 走原生 -Resolution 渲染, 避免脚本按超分档
-        // 把渲染压到 960x540, 触发游戏 Shipping FSR4 校验(只认 1280x720 / 1920x1080)而闪退。
+        // 启动器 DLSS 预设 → Darner --dlss 枚举(quality/balanced/performance/ultraperformance/dlaa)。
+        // off/空 不传; 运行时无 DLSS DLL 自行降级为原生渲染。
         private string MandyDlss()
         {
-            if (!HasDlssRuntime()) return "";
             switch (cfg.Dlss)
             {
                 case "quality":
                 case "balanced":
-                case "performance":
-                case "ultra": return cfg.Dlss;
+                case "performance": return cfg.Dlss;
+                case "ultra": return "ultraperformance";
+                case "dlaa": return "dlaa";
                 default: return "";
             }
         }
@@ -2161,7 +2084,7 @@ namespace ChaomiLauncher
 
         private string DefaultMandyRoot()
         {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Leonida", "d3d12");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Darner");
         }
 
         // 目录合法性 / 可写兜底: 盘符不存在、路径非法或无法创建时回退默认根, 避免预热/存档落到坏路径上。
@@ -2199,25 +2122,25 @@ namespace ChaomiLauncher
                 : DefaultMandyCacheDir();
         }
 
-        // 默认预热缓存: 游戏目录所在盘根下的 leonida-cache; 游戏/源码盘都不可用时再回退系统盘默认根。
+        // 默认预热缓存: 游戏目录所在盘根下的 darner-cache; 游戏/源码盘都不可用时再回退系统盘默认根。
         private string DefaultMandyCacheDir()
         {
             string root = Path.GetPathRoot(cfg.GameDir);
             if (string.IsNullOrEmpty(root)) root = Path.GetPathRoot(RuntimeDir());
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
-                return Path.Combine(DefaultMandyRoot(), "cache-2");
-            return EnsureWritableRoot(Path.Combine(root, "leonida-cache"), "预热缓存");
+                return Path.Combine(DefaultMandyRoot(), "cache");
+            return EnsureWritableRoot(Path.Combine(root, "darner-cache"), "预热缓存");
         }
         private string MandyShadersDir() { return Path.Combine(MandyCacheRoot(), "shaders"); }
         private string MandyPipelinesDir() { return Path.Combine(MandyCacheRoot(), "pipelines"); }
         private string MandyMarkerPath() { return Path.Combine(MandyCacheRoot(), "warm-marker.txt"); }
 
-        // 层指纹: 源码目录 + 运行时 leonida.exe 大小/时间 + built-with 特性清单。
+        // 层指纹: 便携包目录 + Darner 主程序大小/时间。
         // 任一变化即判定旧预热缓存失效, 需要清掉重编。
         private string CurrentFingerprint()
         {
             StringBuilder sb = new StringBuilder();
-            sb.Append("MandyDir=").AppendLine(RuntimeDir());
+            sb.Append("RuntimeDir=").AppendLine(RuntimeDir());
             string rt = MandyRuntimeExe();
             if (File.Exists(rt))
             {
@@ -2225,20 +2148,41 @@ namespace ChaomiLauncher
                 sb.Append("ExeSize=").AppendLine(fi.Length.ToString());
                 sb.Append("ExeTimeUtc=").AppendLine(fi.LastWriteTimeUtc.Ticks.ToString());
             }
-            string bw = Path.Combine(RuntimeDir(), "d3d12", "target", "diag", "built-with.txt");
-            sb.Append("BuiltWith=").AppendLine(File.Exists(bw) ? File.ReadAllText(bw).Trim() : "");
             return sb.ToString();
         }
 
-        // 旧着色器/管线缓存是否已失效: 目录缺失/为空, 或 marker 记录的指纹与当前层不一致。
+        // 着色器缓存是否缺失: 目录不存在或为空。
+        private bool ShadersCacheMissing()
+        {
+            return !Directory.Exists(MandyShadersDir()) ||
+                !Directory.EnumerateFiles(MandyShadersDir(), "*", SearchOption.AllDirectories).Any();
+        }
+
+        // 管线 host PSO 库是否已编译: 递归存在非空 host-pipelines.bin*(含 adapters/<gpu>/ 子目录)。
+        // 对齐 Darner needs_pipelines: 仅有 known-pipelines.bin(book 待编清单)或标记文件不算就绪。
+        private bool HasHostPipelineLibrary()
+        {
+            string pipeDir = MandyPipelinesDir();
+            if (!Directory.Exists(pipeDir)) return false;
+            return Directory.EnumerateFiles(pipeDir, "host-pipelines.bin*", SearchOption.AllDirectories)
+                .Any(f => { try { return new FileInfo(f).Length > 0; } catch { return false; } });
+        }
+
+        // 管线缓存是否缺失: 目录为空, 或只有 book 清单/标记而没有编译好的 host PSO 库。
+        private bool PipelinesCacheMissing()
+        {
+            if (!Directory.Exists(MandyPipelinesDir()) ||
+                !Directory.EnumerateFiles(MandyPipelinesDir(), "*", SearchOption.AllDirectories).Any()) return true;
+            return !HasHostPipelineLibrary();
+        }
+
+        // 旧着色器/管线缓存是否已失效: 着色器/管线缺失, 或 marker 记录的指纹与当前层不一致。
         private bool MandyWarmStale()
         {
             try
             {
-                if (!Directory.Exists(MandyShadersDir()) ||
-                    !Directory.EnumerateFiles(MandyShadersDir(), "*", SearchOption.AllDirectories).Any()) return true;
-                if (!Directory.Exists(MandyPipelinesDir()) ||
-                    !Directory.EnumerateFiles(MandyPipelinesDir(), "*", SearchOption.AllDirectories).Any()) return true;
+                if (ShadersCacheMissing()) return true;
+                if (PipelinesCacheMissing()) return true;
                 if (!File.Exists(MandyMarkerPath())) return true;
                 return File.ReadAllText(MandyMarkerPath()).Trim() != CurrentFingerprint().Trim();
             }
@@ -2263,14 +2207,17 @@ namespace ChaomiLauncher
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = exe;
                 psi.Arguments = string.Join(" ", args.Select(a => "\"" + a + "\"").ToArray());
-                // 工作目录用 d3d12 工程根(与 play-nvidia.ps1 的 Push-Location $root 一致), leonida.toml 在这一层查找。
-                psi.WorkingDirectory = MandyD3d12Root();
+                // 工作目录用 Darner 便携包根目录(主程序所在层)。
+                psi.WorkingDirectory = RuntimeDir();
                 psi.UseShellExecute = false;
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
-                psi.EnvironmentVariables["LEONIDA_GAME_DIR"] = cfg.GameDir;
-                psi.EnvironmentVariables["LEONIDA_CACHE_DIR"] = MandyCacheRoot();
-                psi.EnvironmentVariables["LEONIDA_DATA_DIR"] = Path.Combine(MandyDataDir(), "data");
+                psi.RedirectStandardInput = true;
+                psi.EnvironmentVariables["DARNER_HOME"] = Path.Combine(RuntimeDir(), "profile");
+                psi.EnvironmentVariables["DARNER_GAME_DIR"] = cfg.GameDir;
+                psi.EnvironmentVariables["DARNER_CACHE_DIR"] = MandyCacheRoot();
+                psi.EnvironmentVariables["DARNER_DATA_DIR"] = Path.Combine(MandyDataDir(), "data");
+                psi.EnvironmentVariables["DARNER_PIPELINE_BOOK"] = "1";
 
                 Process p = new Process();
                 p.StartInfo = psi;
@@ -2325,11 +2272,20 @@ namespace ChaomiLauncher
             }
 
             // 第一段: 翻译着色器进 cache-2\shaders(与管线编译拆成两个独立阶段, 可分别观察/重试)。
-            int c1 = RunShadersStage();
-            if (c1 != 0)
+            // 着色器缓存已就绪则跳过本段, 只补编管线, 避免换层未变时重翻整包 shader archive。
+            int c1 = 0;
+            if (ShadersCacheMissing())
             {
-                Log("[中止] 着色器翻译未通过(退出码 " + c1 + "), 未进入管线编译。");
-                return;
+                c1 = RunShadersStage();
+                if (c1 != 0)
+                {
+                    Log("[中止] 着色器翻译未通过(退出码 " + c1 + "), 未进入管线编译。");
+                    return;
+                }
+            }
+            else
+            {
+                Log("[跳过着色器] 着色器缓存已就绪, 仅补编管线。");
             }
 
             // 第二段: 编译管线进 cache-2\pipelines。
@@ -2365,17 +2321,18 @@ namespace ChaomiLauncher
             return RunMandyTool(exe, new string[] { "shaders", from }, "着色器");
         }
 
-        // 管线阶段: 把已知管线在独立进程编译成驱动可用的 PSO(落 cache-2\pipelines + 驱动 DXCache)。
-        // PrecompileAll(默认): warm 不带 --used, 编全部历史创建过的已知管线; 不勾: warm --used, 只编此前画到过的(快速档)。
+        // 管线阶段: Darner 的 preload = 着色器(已缓存则跳过) + 管线编译 + 写入 host 管线库
+        // (host-pipelines.bin)。裸 warm 只进驱动 DXCache、不写跨程序 host 库, 故管线段走 preload 补齐入库。
+        // PrecompileAll(默认): preload --all 编全部已知管线; 不勾: preload --used 只编此前画到过的(快速档)。
         private int RunPipelinesStage()
         {
             string exe = MandyRuntimeExe();
             string[] warmArgs = cfg.PrecompileAll
-                ? new string[] { "warm" }
-                : new string[] { "warm", "--used" };
+                ? new string[] { "preload", "--all" }
+                : new string[] { "preload", "--used" };
             Log(cfg.PrecompileAll
-                ? "=== 预编译 2/2 · 编译管线(warm 全量, 覆盖全部已知管线) ==="
-                : "=== 预编译 2/2 · 编译管线(warm --used, 仅已用到) ===");
+                ? "=== 预编译 2/2 · 编译管线(preload --all, 全部已知管线并入 host 库) ==="
+                : "=== 预编译 2/2 · 编译管线(preload --used, 仅已用到并入 host 库) ===");
             return RunMandyTool(exe, warmArgs, "管线");
         }
 
@@ -2408,7 +2365,7 @@ namespace ChaomiLauncher
         // 单独触发着色器阶段(翻译 shaders); 单阶段不写就绪 marker, 不代表两段都就绪。
         private void RunShadersOnly()
         {
-            if (!IsMandy) { MessageBox.Show("「仅编译着色器」仅 mandy(Leonida) 源码移植层可用。", "提示"); return; }
+            if (!IsMandy) { MessageBox.Show("「仅编译着色器」仅 Darner 移植层可用。", "提示"); return; }
             SaveConfig();
             RetainLogs();
             if (!ValidatePaths()) return;
@@ -2430,7 +2387,7 @@ namespace ChaomiLauncher
         // 单独触发管线阶段(warm); 覆盖范围随画质页"全量编译管线"开关。
         private void RunPipelinesOnly()
         {
-            if (!IsMandy) { MessageBox.Show("「仅编译管线」仅 mandy(Leonida) 源码移植层可用。", "提示"); return; }
+            if (!IsMandy) { MessageBox.Show("「仅编译管线」仅 Darner 移植层可用。", "提示"); return; }
             SaveConfig();
             RetainLogs();
             if (!ValidatePaths()) return;
@@ -2449,17 +2406,12 @@ namespace ChaomiLauncher
             t.Start();
         }
 
-        // 本轮游戏进程(含平滑运动副本 leonida_sm)。
+        // 本轮游戏进程(Darner 主程序)。
         private static Process[] GameProcesses()
         {
             try
             {
-                var a = Process.GetProcessesByName("leonida");
-                var b = Process.GetProcessesByName("leonida_sm");
-                var list = new List<Process>(a.Length + b.Length);
-                list.AddRange(a);
-                list.AddRange(b);
-                return list.ToArray();
+                return Process.GetProcessesByName("darner-heap-twin-reflections");
             }
             catch { return new Process[0]; }
         }
@@ -2478,8 +2430,8 @@ namespace ChaomiLauncher
             try
             {
                 string exe = MandyRuntimeExe();
-                Log("[预热闭环] 开始后台补编本轮用到的管线并入库存档…");
-                int code = RunMandyTool(exe, new string[] { "warm", "--used" }, "退出后管线补编");
+                Log("[预热闭环] 开始后台补编本轮用到的管线并入 host 库…");
+                int code = RunMandyTool(exe, new string[] { "preload", "--used" }, "退出后管线补编");
                 if (code == 0)
                 {
                     postWarmDone = true;
@@ -2563,7 +2515,7 @@ namespace ChaomiLauncher
         {
             if (!IsMandy)
             {
-                MessageBox.Show("「清缓存重预热」仅 mandy(Leonida) 源码移植层可用。", "提示");
+                MessageBox.Show("「清缓存重预热」仅 Darner 移植层可用。", "提示");
                 return;
             }
             RunMandyPreload(true);
@@ -2628,7 +2580,7 @@ namespace ChaomiLauncher
 
         private void OpenLogs()
         {
-            string logs = Path.Combine(cfg.VictoryDir, "logs");
+            string logs = LogsDir();
             try
             {
                 if (!Directory.Exists(logs)) Directory.CreateDirectory(logs);
@@ -2823,7 +2775,7 @@ namespace ChaomiLauncher
 
         // 版本检查: 直连 GitHub 公开 Release API, 不依赖自建服务器; 网络失败静默跳过。
         // 只认 launcher-v 前缀的 tag, 避免把仓库里其他旧 Release 误判为启动器更新。
-        // 发现新版后内置下载: 先落到同目录 ChaomiLauncher.new.exe, 再由启动器自身 --apply-update 实例在程序内覆盖当前 exe 并重启, 不走外部批处理。
+        // 发现新版后内置下载: 先落到同目录 ChaomiLauncher-Darner.new.exe, 再由启动器自身 --apply-update 实例在程序内覆盖当前 exe 并重启, 不走外部批处理。
         private void CheckUpdate(bool manual)
         {
             lblVersion.Text = "检查更新中…";
@@ -2834,7 +2786,7 @@ namespace ChaomiLauncher
                 try
                 {
                     HttpWebRequest req = (HttpWebRequest)WebRequest.Create(RepoLatestApi);
-                    req.UserAgent = "ChaomiLauncher";
+                    req.UserAgent = "ChaomiLauncher-Darner";
                     req.Timeout = 5000;
                     req.AllowAutoRedirect = true;
                     HttpWebResponse resp = (HttpWebResponse)req.GetResponse();
@@ -2844,7 +2796,7 @@ namespace ChaomiLauncher
                     resp.Close();
                     Match m = Regex.Match(body, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
                     if (m.Success) latest = m.Groups[1].Value;
-                    Match a = Regex.Match(body, "\"browser_download_url\"\\s*:\\s*\"([^\"]+ChaomiLauncher\\.exe)\"");
+                    Match a = Regex.Match(body, "\"browser_download_url\"\\s*:\\s*\"([^\"]+ChaomiLauncher-Darner\\.exe)\"");
                     if (a.Success) assetUrl = a.Groups[1].Value;
                 }
                 catch
@@ -2870,7 +2822,7 @@ namespace ChaomiLauncher
 
                     // 有新版: 兜底拼下载直链, 后台下载到 .new.exe
                     if (string.IsNullOrEmpty(assetUrl))
-                        assetUrl = "https://github.com/bailu12300/chaomi/releases/download/" + latest + "/ChaomiLauncher.exe";
+                        assetUrl = "https://github.com/bailu12300/chaomi/releases/download/" + latest + "/ChaomiLauncher-Darner.exe";
                     string url = assetUrl;
                     lblVersion.Text = "发现新版 " + latest + " · 下载中…";
                     Log("[检查更新] 发现新版 " + latest + ", 开始下载更新包…");
@@ -2878,7 +2830,7 @@ namespace ChaomiLauncher
                     Thread dl = new Thread(delegate()
                     {
                         string dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-                        string neu = Path.Combine(dir, "ChaomiLauncher.new.exe");
+                        string neu = Path.Combine(dir, "ChaomiLauncher-Darner.new.exe");
                         bool ok = DownloadFile(url, neu);
                         this.Invoke((MethodInvoker)delegate()
                         {
@@ -2924,7 +2876,7 @@ namespace ChaomiLauncher
             try
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-                req.UserAgent = "ChaomiLauncher";
+                req.UserAgent = "ChaomiLauncher-Darner";
                 req.Timeout = 20000;
                 req.AllowAutoRedirect = true;
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
@@ -3025,7 +2977,7 @@ namespace ChaomiLauncher
             try
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-                req.UserAgent = "ChaomiLauncher";
+                req.UserAgent = "ChaomiLauncher-Darner";
                 req.Timeout = 8000;
                 req.AllowAutoRedirect = true;
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
@@ -3043,7 +2995,7 @@ namespace ChaomiLauncher
             try
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-                req.UserAgent = "ChaomiLauncher";
+                req.UserAgent = "ChaomiLauncher-Darner";
                 req.Timeout = 20000;
                 req.AllowAutoRedirect = true;
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
@@ -3103,7 +3055,7 @@ namespace ChaomiLauncher
         private void BuildUi()
         {
             Label tip = new Label();
-            tip.Text = "当前固定使用 mandy（Leonida Continued）移植层; 运行时随启动器整包携带, 位于 exe 旁 mandy 目录, 无需本机源码树或编译环境。";
+            tip.Text = "当前固定使用 Darner 移植层; 运行时随启动器整包携带, 位于 exe 旁 darner 目录, 无需本机源码树或编译环境。";
             tip.Location = new Point(12, 10);
             tip.Size = new Size(510, 30);
             this.Controls.Add(tip);
@@ -3751,7 +3703,7 @@ namespace ChaomiLauncher
                 try
                 {
                     if (zipUrl == null) throw new Exception("远端暂未发布运行时包(runtime-* Release)。");
-                    zip = Path.Combine(Path.GetTempPath(), "chaomi-runtime.zip");
+                    zip = Path.Combine(Path.GetTempPath(), "darner-runtime.zip");
                     ok = NetHelp.DownloadFile(zipUrl, zip);
                     if (!ok) throw new Exception("运行时包下载失败。");
                     ExtractZip(zip, cfg.VictoryDir);
@@ -4078,12 +4030,12 @@ namespace ChaomiLauncher
 
     // 启动器内部自更新: 覆盖与交接全部在本程序内完成, 不写 cmd/批处理、不弹外部黑窗。
     // 运行中的 exe 被系统自锁, 进程不能覆盖自身; 因此主实例先把自身复制为临时副本载体
-    // (ChaomiLauncher.updater.exe), 由这个不持有主 exe 文件锁的副本等待主实例退出后完成覆盖并重启。
+    // (ChaomiLauncher-Darner.updater.exe), 由这个不持有主 exe 文件锁的副本等待主实例退出后完成覆盖并重启。
     internal static class UpdateApplier
     {
-        private const string MainExeName = "ChaomiLauncher.exe";
-        private const string UpdaterName = "ChaomiLauncher.updater.exe";
-        private const string NewExeName = "ChaomiLauncher.new.exe";
+        private const string MainExeName = "ChaomiLauncher-Darner.exe";
+        private const string UpdaterName = "ChaomiLauncher-Darner.updater.exe";
+        private const string NewExeName = "ChaomiLauncher-Darner.new.exe";
 
         public static void ApplyAndRelaunch()
         {

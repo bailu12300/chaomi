@@ -1,19 +1,19 @@
 # =====================================================================
-#  ChaomiLauncher build script
+#  Darner Launcher build script
 #  Compiles with the Windows built-in .NET Framework csc.exe; no SDK or
 #  extra runtime install is required.
 #  Run:  powershell -ExecutionPolicy Bypass -File .\build.ps1
-#  Out:  .\bin\ChaomiLauncher.exe
+#  Out:  .\bin\ChaomiLauncher-Darner.exe
 # =====================================================================
 $ErrorActionPreference = 'Stop'
 
-$root   = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root   = $PSScriptRoot
 $csc    = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "System compiler not found: $csc" }
 
 $outDir = Join-Path $root 'bin'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-$out    = Join-Path $outDir 'ChaomiLauncher.exe'
+$out    = Join-Path $outDir 'ChaomiLauncher-Darner.exe'
 
 $refs = @(
     'System.Windows.Forms.dll',

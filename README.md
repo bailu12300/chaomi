@@ -8,11 +8,11 @@
 
 ## 现状概览
 
-当前主链路为 **mandy（Leonida Continued）移植层便携绿色整包**：
+当前主链路为 **Darner 移植层便携绿色整包**：
 
-- 启动器 `ChaomiLauncher.exe` 同目录下自带 `mandy\` 运行时（`leonida.exe`、启动脚本、Agility SDK、光追跳过清单等），**解压即玩**，不需要本机源码树、不需要 Rust 工具链或 C++ 编译环境。
-- 运行时目录解析：配置里显式填了移植层绝对路径且该目录存在才覆盖；否则回退到 exe 旁的便携 `mandy\` 目录。
-- 已发布版本见 [Release 页面](https://github.com/bailu12300/chaomi/releases)，下载 `ChaomiLauncher-<tag>.zip` 整包。
+- 启动器 `ChaomiLauncher-Darner.exe` 同目录下自带 `darner\` 运行时（`darner-heap-twin-reflections.exe`、启动脚本、Agility SDK 614 的 `D3D12Core.dll`、LICENSE 等），**解压即玩**，不需要本机源码树或编译环境。
+- 运行时目录解析：配置里显式填了移植层绝对路径且该目录存在才覆盖；否则回退到 exe 旁的便携 `darner\` 目录。
+- 主机档位固定 Series X；已发布版本见 [Release 页面](https://github.com/bailu12300/chaomi/releases)，下载 `ChaomiLauncher-Darner-<tag>.zip` 整包。
 
 ## 准入条件（不满足直接拒绝启动）
 
@@ -26,9 +26,11 @@
 
 ---
 
-## 1k（1080p 原生）实测基线
+## 1k（1080p 原生）实测基线（历史旧线留档）
 
-> 数据来自本机两份 `play-1202` 运行日志（`%LOCALAPPDATA%\Leonida\logs\play-1202-210224.log`、`play-1202-212656.log`），按帧时间聚合块统计。
+> 以下数据来自早期 **mandy（Leonida Continued）** 旧链路两份 `play-1202` 运行日志（`%LOCALAPPDATA%\Leonida\logs\`），仅作历史测量方法留档，**不代表当前 Darner 主链路表现**。
+
+> 数据按帧时间聚合块统计。
 
 ### 测试环境
 
@@ -80,18 +82,18 @@
 
 ## 快速开始
 
-1. 到 [Release 页面](https://github.com/bailu12300/chaomi/releases) 下载最新 `ChaomiLauncher-<tag>.zip`。
+1. 到 [Release 页面](https://github.com/bailu12300/chaomi/releases) 下载最新 `ChaomiLauncher-Darner-<tag>.zip`。
 2. 解压到任意目录（路径含中文/空格亦可），不要只解压单个 exe。
-3. 启动 `ChaomiLauncher.exe`，在界面选择游戏目录（含 `game_scarlett_master.exe`）；存档目录、预热缓存留空即走默认（缓存优先落游戏所在盘，避免占系统盘）。
+3. 启动 `ChaomiLauncher-Darner.exe`，在界面选择游戏目录（含 `game_scarlett_master.exe`）；存档目录、预热缓存留空即走默认（缓存优先落游戏所在盘，避免占系统盘）。
 4. 核对准入检测结论达标后，点「开始游戏」。
 
 ## 启动器功能现状
 
 - **目录定位**：游戏目录可浏览选择；记忆目录失效时按包内特征文件在固定盘与下载目录限定深度扫描定位。
-- **分辨率四档**：`720`（Series S，1280×720）/ `1080`（1k 原生，Series S 输出 1920×1080）/ `1440`（2k 原生，Series X 输出 2560×1440）/ `2160`（4k 原生，Series X 输出 3840×2160）。
+- **输出分辨率（Series X 三档）**：`1080to1440`（场景 1920×1080，标题放大到 1440）/ `1440`（原生 2560×1440）/ `4k`（原生 3840×2160），对齐 Darner `--res` 枚举；固定 Series X，不提供 Series S 档。
 - **纹理显存占比**：`60%` / `70%` / `80%` 三档。
-- **光追三态**：`off` / `software`（软件 BVH 构建）/ `hwrt`（DXR1.1 硬件光追 trial）；光追与帧生成互斥，开启光追时运行时会关闭帧生成。
-- **帧率上限**：可调，写入 `LEONIDA_FPS_CAP`；`0` 为不限速。
+- **光线追踪**：界面档位暂未接下发，一律按关闭处理（基线 `DARNER_HW_RT=0`）。
+- **帧率上限**：`20 / 25 / 30 / 60 / 1000`（1000=不限速），写入 `DARNER_MENU_FPS`。
 - **预编译编排**：启动前/退出后由启动器编排着色器翻译（`shaders`）与管线编译（`warm`），两段可一键全跑或单独触发；开始游戏前缓存未就绪可先后台预编译再自动进入，期间按钮置灰、状态行显示进度。开机自检按层指纹判定缓存，命中已有缓存跳过，层变更则后台清旧缓存重编。管线默认全量覆盖已知历史管线，可切仅编已用到的快速档。
 - **准入与硬件检测**：实时显示准入结论（达标绿 / 不达标红），展示系统版本、CPU、内存、显存、HAGS 状态。
 - **辅助面板**：XInput 手柄功能测试（摇杆/扳机/按键/振动）；日志本地 50MB 回收滚动。
@@ -103,12 +105,12 @@
 
 便携包**不内置、不打包、也不首跑下载** DLSS / FSR 运行时 DLL：
 
-- 移植层目录携带 Streamline 时复用 DLSS 帧生成；否则携带 AMD FSR3 DLL 时走 FSR3 插帧；都没有则降级关闭帧生成。
-- 超分同理：本机无 DLSS 运行时文件时忽略超分档，按原生分辨率渲染；需超分请自行配齐运行时文件。
+- 帧生成开启后下发 `--framegen <2|3>` 与 `--fg-type auto`，后端由移植层按本机运行时自动选择（DLSS 优先，回落 FSR3）。
+- 超分同理：本机无 DLSS 运行时文件时降级 `off`，按原生分辨率渲染；需超分请自行配齐运行时文件。
 
 ## 历史路线归档
 
-早期基于 **VIctory** 转译层的调参记录（DLSS 静默跳过真因、插帧倍数与后端、按区内存改造、2K 假 2K、屏幕撕裂行为、低配准入与 CPU 合并开关等）属于历史留档，不代表当前 mandy 主链路：
+早期基于 **VIctory** 转译层与 **mandy（Leonida）** 旧链路的调参记录（DLSS 静默跳过真因、插帧倍数与后端、按区内存改造、2K 假 2K、屏幕撕裂行为、低配准入与 CPU 合并开关等）属于历史留档，不代表当前 Darner 主链路：
 
 - [`docs/实测数据.md`](docs/实测数据.md) — 旧路线原始日志与测量方法
 - [`docs/按区内存改造.md`](docs/按区内存改造.md) — 旧路线统一内存高速/低速区改造记录
