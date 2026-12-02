@@ -5,7 +5,7 @@
 //
 //  链路: 直调 victory.exe play ... (本机 05 release 已验证链路)
 //  降级: 显卡非 RTX 40/50/60 系及更新 -> DLSS 关闭, 插帧强制 FSR3
-//  插帧倍数上限 3x; 纹理显存占比 70% / 80% 两档
+//  插帧倍数上限 3x; 纹理显存占比 60% / 70% / 80% 三档
 // =====================================================================
 
 using System;
@@ -33,8 +33,9 @@ namespace ChaomiLauncher
         public string GameDir = @"E:\迅雷下载\GTA6.Xbox.v1.0.2.1-CYBERLEEK";
         public string VictoryDir = @"E:\gta6-line-upstream";
         public string VictoryExe = "victory.exe";
-        // mandy(Leonida Continued) 源码自编译移植层目录; 运行时由其自带 play-d3d12.ps1 拉起。
-        public string MandyDir = @"E:\mandy-port";
+        // mandy(Leonida Continued) 移植层目录; 留空=启动器 exe 同目录下便携子文件夹 mandy\(绿色整包随包携带)。
+        // 仅开发机/手动指定时填绝对路径, 该目录存在才覆盖便携默认。
+        public string MandyDir = "";
         // 移植层类型: "mandy"(源码自编译, Leonida runtime) / "victory"(旧 victory.exe 线, 后备)。
         public string PortKind = "mandy";
         public string DataDir = "";
@@ -45,6 +46,12 @@ namespace ChaomiLauncher
         public bool FrameGen = false;
         public string FgType = "auto";
         public int FgX = 2;
+        // 光线追踪: off=关闭 / software=软件结构构建(-RayTracing, LEONIDA_BVH_BUILDER) / hwrt=DXR1.1 硬件光追 trial(-HardwareRT, LEONIDA_HW_RT)。
+        // 光追与帧生成互斥: 脚本侧检测到 BVH/HW_RT 且开了插帧时会移除帧生成。
+        public string RayTracing = "off";
+        // PrecompileAll: 管线预热编全部历史创建过的管线(warm 不带 --used); 默认只编此前实际绘制到的 early 清单(warm --used)。
+        // 全量首次很慢、占 GB 级磁盘, 8GB 卡慎开; 从未绘制到的管线不进管线库, 仅落驱动缓存。
+        public bool PrecompileAll = false;
         public int TextureRoom = 60;
         public bool Preload = false;
         // 游戏内面板: ShowPanel=启动即显示 F3 统计面板(LEONIDA_PANEL); ShowFpsLine=顶部 FPS 行(LEONIDA_FPS_LINE)。
@@ -54,12 +61,37 @@ namespace ChaomiLauncher
         public string Preset = "auto";
         public string UpstreamTag = "";
         public int UpstreamRank = 0;
+        // 上次已提示过的上游最新提交 sha(仅用于避免重复提示, 不触发任何下载/编译)。
+        public string UpstreamSeenSha = "";
 
-        // 纹理显存占比白名单: 50/55/60/70/80。移植层按百分比接受预算, 读入非法/越界值时回退到最稳的 60。
+        // 纹理显存占比白名单: 60/70/80。移植层按百分比接受预算, 读入非法/越界值时回退到基础档 60。
         public static int NormalizeTextureRoom(int v)
         {
-            if (v == 50 || v == 55 || v == 60 || v == 70 || v == 80) return v;
+            if (v == 60 || v == 70 || v == 80) return v;
             return 60;
+        }
+
+        // 光追档位白名单: 非法/越界值回退到关闭。
+        public static string NormalizeRayTracing(string v)
+        {
+            if (v == "software" || v == "hwrt") return v;
+            return "off";
+        }
+
+        // 渲染帧上限白名单: 20/25/30/60 锁帧, 1000 表示不限速(下发移植层时映射成 0); 非法值回退 30。
+        public static int NormalizeFps(int v)
+        {
+            if (v == 20 || v == 25 || v == 30 || v == 60 || v == 1000) return v;
+            return 30;
+        }
+
+        // 分辨率四档: 720 / 1080(1k) / 1440(2k) / 2160(4k); 旧配置的 4k、1080to1440 归一化到新档, 非法回退 720。
+        public static string NormalizeRes(string v)
+        {
+            if (v == "1080" || v == "1440" || v == "2160" || v == "720") return v;
+            if (v == "4k") return "2160";
+            if (v == "1080to1440") return "1080";
+            return "720";
         }
 
         public static LauncherConfig Load(string path)
@@ -84,9 +116,11 @@ namespace ChaomiLauncher
                     case "DataDir": c.DataDir = v; break;
                     case "CacheDir": c.CacheDir = v; break;
                     case "SeriesS": c.SeriesS = (v == "1"); break;
-                    case "Res": c.Res = v; break;
+                    case "Res": c.Res = NormalizeRes(v); break;
                     case "Dlss": c.Dlss = v; break;
                     case "FrameGen": c.FrameGen = (v == "1"); break;
+                    case "RayTracing": c.RayTracing = NormalizeRayTracing(v); break;
+                    case "PrecompileAll": c.PrecompileAll = (v == "1"); break;
                     case "FgType": c.FgType = v; break;
                     case "FgX": c.FgX = int.Parse(v); break;
                     case "TextureRoom": { int tr; int.TryParse(v, out tr); c.TextureRoom = NormalizeTextureRoom(tr); break; }
@@ -97,6 +131,7 @@ namespace ChaomiLauncher
                     case "Preset": c.Preset = v; break;
                     case "UpstreamTag": c.UpstreamTag = v; break;
                     case "UpstreamRank": int.TryParse(v, out c.UpstreamRank); break;
+                    case "UpstreamSeenSha": c.UpstreamSeenSha = v; break;
                 }
             }
             return c;
@@ -117,6 +152,8 @@ namespace ChaomiLauncher
             sb.AppendLine("Res=" + Res);
             sb.AppendLine("Dlss=" + Dlss);
             sb.AppendLine("FrameGen=" + (FrameGen ? "1" : "0"));
+            sb.AppendLine("RayTracing=" + RayTracing);
+            sb.AppendLine("PrecompileAll=" + (PrecompileAll ? "1" : "0"));
             sb.AppendLine("FgType=" + FgType);
             sb.AppendLine("FgX=" + FgX);
             sb.AppendLine("TextureRoom=" + TextureRoom);
@@ -124,9 +161,9 @@ namespace ChaomiLauncher
             sb.AppendLine("ShowPanel=" + (ShowPanel ? "1" : "0"));
             sb.AppendLine("ShowFpsLine=" + (ShowFpsLine ? "1" : "0"));
             sb.AppendLine("Fps=" + Fps);
-            sb.AppendLine("Preset=" + Preset);
             sb.AppendLine("UpstreamTag=" + UpstreamTag);
             sb.AppendLine("UpstreamRank=" + UpstreamRank);
+            sb.AppendLine("UpstreamSeenSha=" + UpstreamSeenSha);
             File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
         }
     }
@@ -135,11 +172,17 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v26.1202.003";
+        public const string LauncherTag = "launcher-v26.1202.009";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
-        // 本地日志总量上限 50MB, 超出按最旧清理; 不做任何自动上传
-        private const long LogLimitBytes = 50L * 1024 * 1024;
+        // 启动器日志: 单文件达 500MB 即滚动轮转, 保留 5 份归档; 内容完整落盘不截断、不上传。
+        private const long LogFileMaxBytes = 500L * 1024 * 1024;
+        private const int LogArchiveKeep = 5;
+        // runtime 运行日志(play-*.log 等非启动器自身日志)总量回收上限, 超出按最旧清理; 不做任何自动上传。
+        private const long RuntimeLogLimitBytes = 500L * 1024 * 1024;
+        // 上游源码仓库: 只读监听最新提交, 不自动下载/编译/替换。
+        private const string UpstreamCommitsApi = "https://api.github.com/repos/ProjectLeonida/mandy/commits?per_page=10";
+        private const string UpstreamRepoPage = "https://github.com/ProjectLeonida/mandy";
         // 抖音推广: 每次打开启动器自动弹出名片窗, 二维码内嵌在 exe 资源里; 按钮用浏览器打开主页。
         // 主页直链(含 sec_uid)拿到后替换 DouyinUrl; 现先用抖音号搜索页兜底。
         private const string DouyinUrl = "https://www.douyin.com/search?keyword=82458558400";
@@ -167,12 +210,27 @@ namespace ChaomiLauncher
         private ComboBox cboExe;
         private Label lblExeVer, lblDirLabel, lblExeLabel;
         // 画质控件
-        private CheckBox chkSeriesS, chkFrameGen, chkPreload, chkShowPanel, chkShowFpsLine;
-        private ComboBox cboRes, cboDlss, cboFgType, cboFgX, cboTexture, cboFps, cboPreset;
+        private CheckBox chkSeriesS, chkFrameGen, chkPreload, chkShowPanel, chkShowFpsLine, chkPrecompileAll;
+        private ComboBox cboRes, cboDlss, cboFgType, cboFgX, cboTexture, cboFps, cboRayTracing;
         private bool uiLoading;
         private Label lblGpu, lblHags, lblFgNote, lblKeyHint;
         private TextBox txtLog;
         private Button btnLaunch, btnPreload, btnOpenLogs, btnClearWarm;
+        // 预热忙闲标志: 避免启动前预热/手动预热/退出后补编重叠; postWarmArmed 防止一次会话重复挂监控。
+        private bool warmBusy;
+        private bool postWarmArmed;
+        // 退出后补编闭环状态: postWarmDone 本轮已成功入库; postWarmTried 本轮已尝试(防关窗兜底重复触发);
+        // gameSeen 监控是否观察到过游戏进程; warmGuard 保护忙闲/状态标志并发; logLock 串行写日志文件。
+        private bool postWarmDone;
+        private bool postWarmTried;
+        private bool gameSeen;
+        private readonly object warmGuard = new object();
+        private readonly object logLock = new object();
+        // 上游源码只读监听: 状态行 + 更新内容列表 + 刷新/打开仓库入口; 不做任何下载/编译/替换。
+        private Label lblUpstream;
+        private TextBox txtUpstreamNotes;
+        private Button btnUpstreamRefresh, btnUpstreamPage;
+        private System.Windows.Forms.Timer upstreamTimer;
 
         private static string ConfigPath()
         {
@@ -191,8 +249,18 @@ namespace ChaomiLauncher
                 if (found != null) cfg.GameDir = found;
             }
             DetectHardware();
-            // 首次启动(无本地配置)按检测到的显存档位下发默认画质; 已有配置尊重用户手选, 不覆盖
-            if (firstRun) ApplyTierDefaults();
+            // 首次启动(无本地配置)给低配套默认: 720p / performance / 关插帧 / 纹理 60 / 25 帧; 已有配置尊重用户手选, 不覆盖
+            if (firstRun)
+            {
+                cfg.Res = "720";
+                cfg.SeriesS = true;
+                cfg.Dlss = "performance";
+                cfg.FrameGen = false;
+                cfg.FgType = "auto";
+                cfg.FgX = 2;
+                cfg.TextureRoom = 60;
+                cfg.Fps = 25;
+            }
 
             // 软件层面准入拦截: AMD / 移动版 / 显存不足 / 内存不足 一律不进主界面, 弹窗 10 秒后自动退出
             string rejectWhy;
@@ -215,6 +283,7 @@ namespace ChaomiLauncher
         private void OnShownAutoCheck(object sender, EventArgs e)
         {
             this.Shown -= OnShownAutoCheck;
+            StartUpstreamWatch();
             if (!IsMandy) return;
             SaveConfig();
             if (!ValidatePaths())
@@ -385,58 +454,6 @@ namespace ChaomiLauncher
             return Regex.IsMatch(name, @"AMD|Radeon|ATI|Instinct|Ryzen\s?7\s?3|Ryzen\s?9\s?7", RegexOptions.IgnoreCase);
         }
 
-        // 按显存(MiB)划分默认画质档位: base ≤8G / mid >12G 且 <16G / max ≥16G
-        private string DetectTier()
-        {
-            if (vramMiB >= 16384) return "max";
-            if (vramMiB > 12288) return "mid";
-            return "base";
-        }
-
-        // 首次启动按档位下发默认画质; 已有本地配置时不调用, 保留用户手选
-        private void ApplyTierDefaults()
-        {
-            ApplyTierToConfig(DetectTier());
-        }
-
-        // 把指定档位(base/mid/max)的整套默认参数写入 cfg; 手动预设选择时也走这里
-        private void ApplyTierToConfig(string tier)
-        {
-            switch (tier)
-            {
-                case "mid": // >12G 且 <16G: 纹理 80, quality 超分, 2× 插帧, 30 帧
-                    cfg.SeriesS = false;
-                    cfg.Res = "1080to1440";
-                    cfg.Dlss = "quality";
-                    cfg.FrameGen = true;
-                    cfg.FgType = "auto";
-                    cfg.FgX = 2;
-                    cfg.TextureRoom = 80;
-                    cfg.Fps = 30;
-                    break;
-                case "max": // ≥16G: 稳妥拉满, 1440p / quality / 3× 插帧 / 60 帧 / 纹理 80
-                    cfg.SeriesS = false;
-                    cfg.Res = "1440";
-                    cfg.Dlss = "quality";
-                    cfg.FrameGen = true;
-                    cfg.FgType = "auto";
-                    cfg.FgX = 3;
-                    cfg.TextureRoom = 80;
-                    cfg.Fps = 60;
-                    break;
-                default: // 8G 基础档: 720p / performance / 关插帧 / 纹理 60 / 25 帧
-                    cfg.SeriesS = true;
-                    cfg.Res = "720";
-                    cfg.Dlss = "performance";
-                    cfg.FrameGen = false;
-                    cfg.FgType = "auto";
-                    cfg.FgX = 2;
-                    cfg.TextureRoom = 60;
-                    cfg.Fps = 25;
-                    break;
-            }
-        }
-
         // 运行准入: 仅台式机、显存 8GB 档及以上、物理内存 32GB 档及以上放行。
         // 阈值留余量适配系统可用容量(标称 32G 显示约 31.8G, 标称 8G 显示约 8151MiB)。
         private bool CheckRequirements(out string reason)
@@ -549,6 +566,7 @@ namespace ChaomiLauncher
             txtLog = new TextBox();
             txtLog.Multiline = true;
             txtLog.ReadOnly = true;
+            txtLog.MaxLength = 0;
             txtLog.ScrollBars = ScrollBars.Vertical;
             txtLog.Location = new Point(12, 54);
             txtLog.Size = new Size(960, 200);
@@ -564,7 +582,42 @@ namespace ChaomiLauncher
             TabPage pageStart = new TabPage("启动");
             tabs.TabPages.Add(pageStart);
 
-            GroupBox gbPath = NewGroup("路径与目录", 12, 12, 960, 176);
+            // ===== 上游源码更新(只读监听: 只查询公开提交并展示, 不下载/编译/替换) =====
+            GroupBox gbUpstream = NewGroup("上游源码更新 · 仅监听", 12, 12, 960, 118);
+            pageStart.Controls.Add(gbUpstream);
+
+            lblUpstream = new Label();
+            lblUpstream.Text = "正在查询上游最新提交…";
+            lblUpstream.Location = new Point(16, 24);
+            lblUpstream.Width = 700;
+            lblUpstream.ForeColor = Color.DimGray;
+            gbUpstream.Controls.Add(lblUpstream);
+
+            btnUpstreamRefresh = new Button();
+            btnUpstreamRefresh.Text = "刷新";
+            btnUpstreamRefresh.Location = new Point(730, 20);
+            btnUpstreamRefresh.Size = new Size(100, 30);
+            btnUpstreamRefresh.Click += delegate { CheckUpstream(true); };
+            gbUpstream.Controls.Add(btnUpstreamRefresh);
+
+            btnUpstreamPage = new Button();
+            btnUpstreamPage.Text = "打开仓库";
+            btnUpstreamPage.Location = new Point(838, 20);
+            btnUpstreamPage.Size = new Size(110, 30);
+            btnUpstreamPage.Click += delegate { try { Process.Start(UpstreamRepoPage); } catch { } };
+            gbUpstream.Controls.Add(btnUpstreamPage);
+
+            txtUpstreamNotes = new TextBox();
+            txtUpstreamNotes.Multiline = true;
+            txtUpstreamNotes.ReadOnly = true;
+            txtUpstreamNotes.MaxLength = 0;
+            txtUpstreamNotes.ScrollBars = ScrollBars.Vertical;
+            txtUpstreamNotes.Location = new Point(16, 56);
+            txtUpstreamNotes.Size = new Size(932, 50);
+            txtUpstreamNotes.Font = new Font("Consolas", 9F);
+            gbUpstream.Controls.Add(txtUpstreamNotes);
+
+            GroupBox gbPath = NewGroup("路径与目录", 12, 130, 960, 176);
             pageStart.Controls.Add(gbPath);
             _parent = gbPath;
             int py = 30;
@@ -575,7 +628,7 @@ namespace ChaomiLauncher
             b1.Click += delegate { BrowseGame(); };
             py += 38;
 
-            lblDirLabel = RowLabel("源码目录", 16, py);
+            lblDirLabel = RowLabel("移植层目录", 16, py);
             txtVictoryDir = NewTextBox(172, py, 600);
             Button b2 = BrowseButton(790, py);
             b2.Click += delegate { BrowseVictory(); };
@@ -605,7 +658,7 @@ namespace ChaomiLauncher
             Button bCache = BrowseButton(790, py);
             bCache.Click += delegate { BrowseCacheDir(); };
 
-            GroupBox gbAction = NewGroup("操作", 12, 236, 960, 184);
+            GroupBox gbAction = NewGroup("操作", 12, 354, 960, 184);
             pageStart.Controls.Add(gbAction);
             _parent = gbAction;
 
@@ -691,36 +744,28 @@ namespace ChaomiLauncher
             // ===== 页签: 画质 =====
             TabPage pageQuality = new TabPage("画质");
             tabs.TabPages.Add(pageQuality);
-            GroupBox gbQ = NewGroup("画质与链路", 12, 12, 960, 500);
+            GroupBox gbQ = NewGroup("画质与链路", 12, 12, 960, 540);
+            pageQuality.AutoScroll = true;
             pageQuality.Controls.Add(gbQ);
             _parent = gbQ;
             int qy = 30;
 
-            cboPreset = AddCombo("画质预设", 172, qy, new string[] { "auto", "base", "mid", "max" },
-                new string[] {
-                    "自动检测 · 按显卡显存推荐",
-                    "基础档 · 8GB(720p/performance/关插帧/25帧)",
-                    "中档 · 12~16GB(1080→1440/quality/2×插帧/30帧)",
-                    "满档 · 16GB+(1440p/quality/3×插帧/60帧)"
-                });
-            cboPreset.SelectedIndexChanged += PresetChanged;
-            qy += 38;
-
             RowLabel("主机档位", 16, qy);
             chkSeriesS = new CheckBox();
-            chkSeriesS.Text = "Series S(内部 1280×720, 8GB 显存推荐)";
+            chkSeriesS.Text = "Series S(输出 1080; 随分辨率自动配对: 720/1080→S, 1440/2160→X)";
             chkSeriesS.Location = new Point(172, qy + 2);
-            chkSeriesS.Width = 420;
+            chkSeriesS.Width = 520;
             gbQ.Controls.Add(chkSeriesS);
             qy += 38;
 
-            cboRes = AddCombo("输出分辨率", 172, qy, new string[] { "720", "1440", "1080to1440", "4k" },
+            cboRes = AddCombo("输出分辨率", 172, qy, new string[] { "720", "1080", "1440", "2160" },
                 new string[] {
-                    "720p · 原生 1280×720(负载最低, 低配首选)",
-                    "1440p · 原生 2560×1440",
-                    "1080→1440 · 场景 1080p 上采样到 1440",
-                    "4K · 原生 3840×2160"
+                    "720p · 1280×720 缩放渲染(显存 5–6GB, 低配首选)",
+                    "1080p(1k) · 原生 1920×1080(显存 7–8GB)",
+                    "1440p(2k) · 原生 2560×1440(显存 10–12GB)",
+                    "2160p(4k) · 原生 3840×2160(显存 12GB+)"
                 });
+            cboRes.SelectedIndexChanged += ResChanged;
             qy += 38;
 
             cboDlss = AddCombo("DLSS 超分", 172, qy, new string[] { "off", "performance", "balanced", "quality", "ultraperformance", "dlaa" },
@@ -745,10 +790,10 @@ namespace ChaomiLauncher
             cboFgType.DropDownStyle = ComboBoxStyle.DropDownList;
             cboFgType.Location = new Point(272, qy);
             cboFgType.Width = 200;
+            // 移植层无"强制 DLSS/FSR 后端"开关: 后端由本机携带的 SDK 运行时自动探测(Streamline → DLSS FG,
+            // 否则 FidelityFX → FSR3 FG)。这里只保留自动项, 避免下拉选了却不生效。
             cboFgType.Items.AddRange(new object[] {
-                new ComboItem("auto", "后端 auto · DLSS 优先, 回落 FSR3"),
-                new ComboItem("dlss", "后端 dlss · 仅 DLSS FG"),
-                new ComboItem("fsr", "后端 fsr · 仅 FSR3")
+                new ComboItem("auto", "后端自动 · 按本机运行时(DLSS 优先, 回落 FSR3)")
             });
             gbQ.Controls.Add(cboFgType);
             cboFgX = new ComboBox();
@@ -759,8 +804,24 @@ namespace ChaomiLauncher
             gbQ.Controls.Add(cboFgX);
             qy += 38;
 
-            cboTexture = AddCombo("纹理显存占比", 172, qy, new string[] { "50", "55", "60", "70", "80" },
-                new string[] { "50% · 极限省显存(黑模/贴图滞后增多, 慎选)", "55% · 折中(比60再省一点显存)", "60% · 8GB 卡默认(最稳)", "70% · 稳妥(留显存给插帧)", "80% · 纹理更饱满" });
+            cboRayTracing = AddCombo("光线追踪", 172, qy, new string[] { "off", "software", "hwrt" },
+                new string[] {
+                    "off · 关闭(无结构构建/硬件光追, 负载最低, 低配首选)",
+                    "software · 软件光追(结构由 CPU 构建, -RayTracing; 首次编译慢, 负载高)",
+                    "hwrt · 硬件光追 trial(DXR1.1 走光追核心, -HardwareRT; 首次需重编译, 8GB 卡慎开)"
+                });
+            cboRayTracing.SelectedIndexChanged += delegate { ApplyLock(); };
+            qy += 38;
+
+            chkPrecompileAll = new CheckBox();
+            chkPrecompileAll.Text = "全量编译管线(PrecompileAll: 编全部历史管线; 首次很慢且占 GB 级, 默认只编已用到的)";
+            chkPrecompileAll.Location = new Point(172, qy);
+            chkPrecompileAll.Width = 600;
+            gbQ.Controls.Add(chkPrecompileAll);
+            qy += 38;
+
+            cboTexture = AddCombo("纹理显存占比", 172, qy, new string[] { "60", "70", "80" },
+                new string[] { "60% · 基础档(8GB 卡默认, 最稳)", "70% · 稳妥(留显存给插帧)", "80% · 纹理更饱满" });
             qy += 38;
 
             cboFps = AddCombo("渲染帧上限", 172, qy, new string[] { "20", "25", "30", "60", "1000" },
@@ -836,7 +897,11 @@ namespace ChaomiLauncher
             btnCopyDyin.Click += delegate { CopyDouyin(); };
             gbHw.Controls.Add(btnCopyDyin);
 
-            this.FormClosing += delegate { SaveConfig(); };
+            this.FormClosing += delegate
+            {
+                SaveConfig();
+                try { PostGameWarmupFallback(); } catch { }
+            };
         }
 
         // 当前辅助方法把控件挂到的父容器(GroupBox / TabPage); 搭建时按需切换。
@@ -943,9 +1008,9 @@ namespace ChaomiLauncher
             txtCacheDir.Text = cfg.CacheDir;
             if (IsMandy)
             {
-                lblDirLabel.Text = "源码目录";
+                lblDirLabel.Text = "移植层目录";
                 lblExeLabel.Text = "运行时";
-                txtVictoryDir.Text = cfg.MandyDir;
+                txtVictoryDir.Text = RuntimeDir();
                 cboExe.Items.Clear();
                 cboExe.Items.Add("leonida.exe");
                 cboExe.Text = "leonida.exe";
@@ -959,13 +1024,15 @@ namespace ChaomiLauncher
                 cboExe.Text = cfg.VictoryExe;
             }
             RefreshExeVer();
-            // 手动预设(base/mid/max)在回显前先把整套参数套到 cfg; auto 沿用已加载值(首次已按检测套好)
-            if (cfg.Preset != "auto") ApplyTierToConfig(cfg.Preset);
-            SelectCombo(cboPreset, cfg.Preset);
+            // 分辨率归一化; 主机档位随分辨率配对(720/1080→S, 1440/2160→X)
+            cfg.Res = LauncherConfig.NormalizeRes(cfg.Res);
+            cfg.SeriesS = ResolvesSeriesS(cfg.Res);
             chkSeriesS.Checked = cfg.SeriesS;
             SelectCombo(cboRes, cfg.Res);
             SelectCombo(cboDlss, cfg.Dlss);
             chkFrameGen.Checked = cfg.FrameGen;
+            SelectCombo(cboRayTracing, cfg.RayTracing);
+            chkPrecompileAll.Checked = cfg.PrecompileAll;
             SelectCombo(cboFgType, cfg.FgType);
             cboFgX.SelectedIndex = cfg.FgX == 3 ? 1 : 0;
             SelectCombo(cboTexture, cfg.TextureRoom.ToString());
@@ -1046,41 +1113,70 @@ namespace ChaomiLauncher
             }
         }
 
-        // 手动切换画质预设: 自动检测走当前硬件档位, 其余按所选档位整套套用
-        private void PresetChanged(object sender, EventArgs e)
+        // 切分辨率: 联动主机档位勾选到移植层可接受的 Profile(720/1080→Series S, 1440/2160→Series X)。
+        private void ResChanged(object sender, EventArgs e)
         {
             if (uiLoading) return;
-            string p = ComboValue(cboPreset);
-            cfg.Preset = p;
-            ApplyTierToConfig(p == "auto" ? DetectTier() : p);
-            chkSeriesS.Checked = cfg.SeriesS;
-            SelectCombo(cboRes, cfg.Res);
-            SelectCombo(cboDlss, cfg.Dlss);
-            chkFrameGen.Checked = cfg.FrameGen;
-            SelectCombo(cboFgType, cfg.FgType);
-            cboFgX.SelectedIndex = cfg.FgX == 3 ? 1 : 0;
-            SelectCombo(cboTexture, cfg.TextureRoom.ToString());
-            SelectCombo(cboFps, cfg.Fps.ToString());
+            chkSeriesS.Checked = ResolvesSeriesS(ComboValue(cboRes));
             ApplyLock();
         }
 
         private void ApplyLock()
         {
             bool fg = chkFrameGen.Checked;
-            cboFgType.Enabled = dlssCapable && fg;
-            cboFgX.Enabled = fg;
+            string rt = cboRayTracing != null ? ComboValue(cboRayTracing) : "off";
+            bool rtOn = rt != "off";
 
-            if (!dlssCapable)
+            // 能力判定分两层: 显卡在名单(dlssCapable) 且 移植层携带对应 SDK DLL, 二者齐备才算可用;
+            // 缺运行时 DLL 的功能在界面上灰显禁用, 避免选了却不生效。
+            bool dlssDll = HasDlssRuntime();
+            bool fgDll = HasStreamlineRuntime() || HasFsrRuntime();
+            bool dlssUsable = dlssCapable && dlssDll;
+            bool fgUsable = fgDll;
+
+            // 光追与帧生成互斥: 开光追时运行时移除帧生成, 禁用插帧选项并提示。
+            if (rtOn)
+            {
+                chkFrameGen.Enabled = false;
+                cboFgType.Enabled = false;
+                cboFgX.Enabled = false;
+                cboDlss.Enabled = dlssUsable;
+                lblFgNote.Text = rt == "hwrt"
+                    ? "已启用硬件光追 trial: 光追与插帧互斥, 帧生成被运行时关闭。"
+                    : "已启用软件光追: 光追与插帧互斥, 帧生成被运行时关闭。";
+                return;
+            }
+
+            // 帧生成: 移植层未携带任何 FG 运行时(Streamline / FSR3 均缺失) → 勾选框、后端、倍率整体灰显。
+            if (!fgUsable)
+            {
+                chkFrameGen.Enabled = false;
+                if (chkFrameGen.Checked) chkFrameGen.Checked = false;
+                cboFgType.Enabled = false;
+                cboFgX.Enabled = false;
+                lblFgNote.Text = "移植层未携带帧生成运行时(Streamline / FSR3 均缺失), 插帧不可用, 已灰显。";
+            }
+            else
+            {
+                chkFrameGen.Enabled = true;
+                cboFgType.Enabled = fg;
+                cboFgX.Enabled = fg;
+            }
+
+            // DLSS 超分: 显卡不在名单或缺 DLSS DLL → 灰显并强制 off。
+            if (!dlssUsable)
             {
                 SelectCombo(cboDlss, "off");
-                SelectCombo(cboFgType, "fsr");
                 cboDlss.Enabled = false;
-                lblFgNote.Text = "当前显卡不在 DLSS 名单(RTX 40/50/60 系及更新): 超分关闭, 插帧走 FSR3。";
+                lblFgNote.Text = !dlssCapable
+                    ? "当前显卡不在 DLSS 名单(RTX 40/50/60 系及更新): 超分关闭。"
+                    : "移植层未携带 DLSS 运行时(nvngx_dlss.dll), 超分已灰显。";
             }
             else
             {
                 cboDlss.Enabled = true;
-                lblFgNote.Text = fg ? "" : "已关闭帧生成: 仅超分, 显存更宽裕。";
+                if (!fgUsable) lblFgNote.Text = "";
+                else if (!fg) lblFgNote.Text = "已关闭帧生成: 仅超分, 显存更宽裕。";
             }
         }
 
@@ -1103,7 +1199,7 @@ namespace ChaomiLauncher
             string exe = cboExe.Text.Trim();
             if (IsMandy)
             {
-                lblExeVer.Text = "Leonida 源码自编译";
+                lblExeVer.Text = "Leonida 便携整包";
                 lblExeVer.ForeColor = Color.DarkGreen;
                 return;
             }
@@ -1165,7 +1261,8 @@ namespace ChaomiLauncher
             cfg.GameDir = txtGameDir.Text.Trim();
             if (IsMandy)
             {
-                cfg.MandyDir = txtVictoryDir.Text.Trim();
+                string md = txtVictoryDir.Text.Trim();
+                cfg.MandyDir = (md == PortableMandyDir()) ? "" : md;
             }
             else
             {
@@ -1174,14 +1271,16 @@ namespace ChaomiLauncher
             }
             cfg.DataDir = txtDataDir.Text.Trim();
             cfg.CacheDir = txtCacheDir.Text.Trim();
-            cfg.SeriesS = chkSeriesS.Checked;
-            cfg.Res = ComboValue(cboRes);
+            cfg.Res = LauncherConfig.NormalizeRes(ComboValue(cboRes));
+            cfg.SeriesS = ResolvesSeriesS(cfg.Res); // 以分辨率配对为准, 配合移植层避免渲染高度超过输出高度被拦截
             cfg.Dlss = ComboValue(cboDlss);
             cfg.FrameGen = chkFrameGen.Checked;
+            cfg.RayTracing = LauncherConfig.NormalizeRayTracing(ComboValue(cboRayTracing));
+            cfg.PrecompileAll = chkPrecompileAll.Checked;
             cfg.FgType = ComboValue(cboFgType);
             cfg.FgX = cboFgX.SelectedIndex == 1 ? 3 : 2;
             int tr; int.TryParse(ComboValue(cboTexture), out tr); cfg.TextureRoom = LauncherConfig.NormalizeTextureRoom(tr);
-            int fps; int.TryParse(ComboValue(cboFps), out fps); cfg.Fps = fps == 20 || fps == 25 || fps == 30 || fps == 60 || fps == 1000 ? fps : 30;
+            int fps; int.TryParse(ComboValue(cboFps), out fps); cfg.Fps = LauncherConfig.NormalizeFps(fps);
             cfg.Preload = chkPreload.Checked;
             cfg.ShowPanel = chkShowPanel.Checked;
             cfg.ShowFpsLine = chkShowFpsLine.Checked;
@@ -1203,20 +1302,34 @@ namespace ChaomiLauncher
             get { return true; }
         }
 
+        // 便携移植层目录: 启动器 exe 同目录下的 mandy\ 子文件夹(绿色整包随包携带, 解压即玩)。
+        private string PortableMandyDir()
+        {
+            return Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "mandy");
+        }
+
+        // 实际使用的移植层目录: 配置里显式填了绝对路径且该目录存在才覆盖; 否则回退便携 mandy 目录。
+        private string RuntimeDir()
+        {
+            string cfgDir = (cfg.MandyDir ?? "").Trim();
+            if (cfgDir.Length > 0 && Directory.Exists(cfgDir)) return cfgDir;
+            return PortableMandyDir();
+        }
+
         private string MandyPlayScript()
         {
-            return Path.Combine(cfg.MandyDir, "scripts", "play-d3d12.ps1");
+            return Path.Combine(RuntimeDir(), "scripts", "play-d3d12.ps1");
         }
 
         private string MandyRuntimeExe()
         {
-            return Path.Combine(cfg.MandyDir, "d3d12", "target", "diag", "leonida.exe");
+            return Path.Combine(RuntimeDir(), "d3d12", "target", "diag", "leonida.exe");
         }
 
         // F1 菜单持久化文件: 内层 play-nvidia.ps1 启动时读取并覆盖默认设置。
         private string MandyMenuSettingsFile()
         {
-            return Path.Combine(cfg.MandyDir, "d3d12", "leonida-settings.txt");
+            return Path.Combine(RuntimeDir(), "d3d12", "leonida-settings.txt");
         }
 
         // 把面板 / 顶部 FPS 行开关写进 F1 持久化文件; 关闭则移除对应键(等价 unset)。
@@ -1241,9 +1354,13 @@ namespace ChaomiLauncher
                 }
                 SetMenuSetting(existing, "LEONIDA_PANEL", cfg.ShowPanel);
                 SetMenuSetting(existing, "LEONIDA_FPS_LINE", cfg.ShowFpsLine);
+                // 渲染帧上限: 移植层读 LEONIDA_FPS_CAP, unset=跟随标题(60), 0=不限速, n=锁 n fps。
+                // 界面 1000 档=不限速, 映射成 0; 其余档位直接下发。此前 mandy 线漏下发, 帧率上限形同虚设。
+                int fpsCap = LauncherConfig.NormalizeFps(cfg.Fps);
+                existing["LEONIDA_FPS_CAP"] = fpsCap == 1000 ? "0" : fpsCap.ToString();
                 // 高 draws 场景: 槽位等待不持提交锁(上游 9000-11000 draws/frame 实测帧 92.7→68.1ms)。
                 existing["LEONIDA_DYNAMIC_WAIT"] = "1";
-                // 纹理占比: 按界面档位下发移植层(50/55/60/70/80, 移植层 clamp 50-97); 默认 90 对 8GB 卡偏激进,
+                // 纹理占比: 按界面档位下发移植层(60/70/80, 移植层 clamp 50-97); 默认 90 对 8GB 卡偏激进,
                 // 容易占满显存触发 card has no room 与卡顿, 低配走界面保守档。
                 existing["LEONIDA_TEXTURE_ROOM_PERCENT"] = LauncherConfig.NormalizeTextureRoom(cfg.TextureRoom).ToString();
                 var sb = new StringBuilder();
@@ -1263,7 +1380,7 @@ namespace ChaomiLauncher
         {
             why = "";
             if (!File.Exists(MandyRuntimeExe())) { why = "缺少运行时 leonida.exe: " + MandyRuntimeExe(); return false; }
-            string agility = Path.Combine(cfg.MandyDir, "d3d12", "target", "diag", "D3D12", "D3D12Core.dll");
+            string agility = Path.Combine(RuntimeDir(), "d3d12", "target", "diag", "D3D12", "D3D12Core.dll");
             if (!File.Exists(agility)) { why = "缺少 Agility SDK D3D12Core.dll(Win10 需新版 D3D12 运行时)"; return false; }
             if (!File.Exists(MandyPlayScript())) { why = "缺少启动脚本: " + MandyPlayScript(); return false; }
             return true;
@@ -1275,7 +1392,7 @@ namespace ChaomiLauncher
         private Dictionary<string, string> LowSpecSets(bool frameGen)
         {
             Dictionary<string, string> s = new Dictionary<string, string>();
-            s["VICTORY_TEXTURE_ROOM_PERCENT"] = cfg.TextureRoom.ToString();
+            s["VICTORY_TEXTURE_ROOM_PERCENT"] = LauncherConfig.NormalizeTextureRoom(cfg.TextureRoom).ToString();
             // arena 拷贝允许留在显存的上限: 上游默认 4096, 8G 卡折中 2048, 余量给系统内存
             s["VICTORY_MEMORY_CARD_MB"] = "2048";
             // 标题 buffer 拷贝留在显存的上限: 上游 <=12G 预算默认 512; 8G 显存紧张时回到默认值, 压 buffer 镜像占用
@@ -1424,7 +1541,8 @@ namespace ChaomiLauncher
             return Path.Combine(LogsDir(), "launcher.log");
         }
 
-        // 本地日志回收: 日志类文件(.log/.txt)总量超 50MB 时, 按最旧开始删除
+        // runtime 运行日志回收: 非启动器自身(launcher*)的 .log/.txt 总量超 500MB 时按最旧删除;
+        // 启动器自身日志由 WriteLogFile 按 500MB 滚动轮转管理, 不在此删除。
         private void RetainLogs()
         {
             try
@@ -1432,7 +1550,12 @@ namespace ChaomiLauncher
                 string dir = LogsDir();
                 if (!Directory.Exists(dir)) return;
                 List<FileInfo> list = Directory.GetFiles(dir)
-                    .Where(delegate(string f) { string e = Path.GetExtension(f).ToLower(); return e == ".log" || e == ".txt"; })
+                    .Where(delegate(string f)
+                    {
+                        string e = Path.GetExtension(f).ToLower();
+                        string n = Path.GetFileName(f);
+                        return (e == ".log" || e == ".txt") && !n.StartsWith("launcher", StringComparison.OrdinalIgnoreCase);
+                    })
                     .Select(delegate(string f) { return new FileInfo(f); })
                     .OrderBy(delegate(FileInfo f) { return f.LastWriteTime; })
                     .ToList();
@@ -1440,37 +1563,60 @@ namespace ChaomiLauncher
                 foreach (FileInfo f in list) total += f.Length;
                 foreach (FileInfo f in list)
                 {
-                    if (total <= LogLimitBytes) break;
+                    if (total <= RuntimeLogLimitBytes) break;
                     try { total -= f.Length; f.Delete(); } catch { }
                 }
             }
             catch { }
         }
 
+        // 启动器日志完整追加; 主文件达 500MB 滚动归档: launcher.log → launcher.1.log,
+        // 旧归档顺延编号, 超出保留份数(5)的最旧归档删除。
         private void WriteLogFile(string line)
+        {
+            lock (logLock)
+            {
+                try
+                {
+                    string dir = LogsDir();
+                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    string lp = LauncherLogPath();
+                    if (File.Exists(lp) && new FileInfo(lp).Length > LogFileMaxBytes)
+                    {
+                        RotateLauncherLog(dir);
+                    }
+                    File.AppendAllText(lp, line + Environment.NewLine, Encoding.UTF8);
+                }
+                catch { }
+            }
+        }
+
+        private void RotateLauncherLog(string dir)
         {
             try
             {
-                string dir = LogsDir();
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                string lp = LauncherLogPath();
-                if (File.Exists(lp) && new FileInfo(lp).Length > LogLimitBytes)
+                // 最旧一份(编号最大)先删; 其余从高到低顺延。
+                string oldest = Path.Combine(dir, "launcher." + LogArchiveKeep + ".log");
+                if (File.Exists(oldest)) { try { File.Delete(oldest); } catch { } }
+                for (int i = LogArchiveKeep - 1; i >= 1; i--)
                 {
-                    string archive = Path.Combine(dir, "launcher.1.log");
-                    if (File.Exists(archive)) File.Delete(archive);
-                    File.Move(lp, archive);
+                    string cur = Path.Combine(dir, "launcher." + i + ".log");
+                    string next = Path.Combine(dir, "launcher." + (i + 1) + ".log");
+                    if (File.Exists(cur)) { try { File.Move(cur, next); } catch { } }
                 }
-                File.AppendAllText(lp, line + Environment.NewLine, Encoding.UTF8);
+                string main = LauncherLogPath();
+                if (File.Exists(main)) { try { File.Move(main, Path.Combine(dir, "launcher.1.log")); } catch { } }
             }
             catch { }
         }
 
         private void Log(string line)
         {
-            if (txtLog == null) return;
+            if (txtLog == null) { WriteLogFile(line); return; }
             if (this.InvokeRequired)
             {
-                try { this.Invoke((MethodInvoker)delegate { AppendLog(line); }); } catch { }
+                try { this.Invoke((MethodInvoker)delegate { AppendLog(line); }); }
+                catch { WriteLogFile(line); }
             }
             else AppendLog(line);
         }
@@ -1679,9 +1825,9 @@ namespace ChaomiLauncher
             }
             if (IsMandy)
             {
-                if (!Directory.Exists(cfg.MandyDir))
+                if (!Directory.Exists(RuntimeDir()))
                 {
-                    Log("[错误] mandy 源码目录不存在: " + cfg.MandyDir);
+                    Log("[错误] 移植层目录不存在: " + RuntimeDir());
                     return false;
                 }
                 if (!File.Exists(MandyPlayScript()))
@@ -1691,7 +1837,7 @@ namespace ChaomiLauncher
                 }
                 if (!File.Exists(MandyRuntimeExe()))
                 {
-                    Log("[错误] 找不到已编译 runtime: " + MandyRuntimeExe() + " (需先在源码目录完成 cargo build)");
+                    Log("[错误] 找不到运行时 leonida.exe: " + MandyRuntimeExe());
                     return false;
                 }
                 return true;
@@ -1813,8 +1959,8 @@ namespace ChaomiLauncher
             // 预热缓存: 留空由启动器解析到游戏同盘默认目录, 一并传给脚本, 避免其落系统盘默认。
             ps.Add("-Cache"); ps.Add("\"" + MandyCacheRoot() + "\"");
 
-            // 主机档位
-            if (cfg.SeriesS) ps.Add("-SeriesS"); else ps.Add("-SeriesX");
+            // 主机档位随分辨率配对: 720/1080→Series S(输出 1080), 1440/2160→Series X(输出 1440/4K), 配合移植层避免渲染高度超过输出高度被拦截
+            if (ResolvesSeriesS(cfg.Res)) ps.Add("-SeriesS"); else ps.Add("-SeriesX");
 
             // DLSS 超分: 仅传脚本枚举内的预设; off/ultraperformance/dlaa 不在枚举, 不传(无 DLSS 文件时画面拉伸)。
             // 注意: -Dlss 自己定渲染高度, 生效时不能再带 -Resolution(脚本会拒绝/冲突)。
@@ -1824,7 +1970,7 @@ namespace ChaomiLauncher
             {
                 if (!HasDlssRuntime() && cfg.Dlss != "off")
                     Log("[提示] 本机无 DLSS 运行时文件, 已忽略超分档, 按原生分辨率渲染(画面拉伸); 需超分请先运行 d3d12\\Get-NVIDIA-DLSS.cmd。");
-                // 分辨率: 仅传脚本枚举内的档位; 动态档(1080to1440)不强制
+                // 分辨率: 仅传脚本枚举内的四档
                 string res = MandyResolution();
                 if (res.Length > 0) { ps.Add("-Resolution"); ps.Add(res); }
             }
@@ -1849,6 +1995,20 @@ namespace ChaomiLauncher
             }
             else { ps.Add("-NoFrameGen"); }
 
+            // 光线追踪: off 不传; software → -RayTracing(软件 BVH 构建, LEONIDA_BVH_BUILDER);
+            // hwrt → -HardwareRT(DXR1.1 硬件光追 trial, LEONIDA_HW_RT)。互斥兜底在内层脚本:
+            // BVH/HW_RT 且开了帧生成时会移除帧生成, 这里只做下发与日志提示。
+            if (cfg.RayTracing == "software")
+            {
+                ps.Add("-RayTracing");
+                if (cfg.FrameGen) Log("[提示] 已启用软件光追: 光追与插帧互斥, 运行时会关闭帧生成。");
+            }
+            else if (cfg.RayTracing == "hwrt")
+            {
+                ps.Add("-HardwareRT");
+                if (cfg.FrameGen) Log("[提示] 已启用硬件光追 trial: 光追与插帧互斥, 运行时会关闭帧生成。");
+            }
+
             // 预热已由启动器直接编排(着色器 shaders → 管线 warm), 脚本不再内部预编译。
             ps.Add("-NoPrecompile");
             // runtime stderr(info 帧时间 / 槽位等待 / 显存占用行)落 %LOCALAPPDATA%\Leonida\logs\play-*.log, 便于回看定位。
@@ -1863,7 +2023,7 @@ namespace ChaomiLauncher
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = "powershell.exe";
                 psi.Arguments = argLine;
-                psi.WorkingDirectory = cfg.MandyDir;
+                psi.WorkingDirectory = RuntimeDir();
                 psi.UseShellExecute = false;
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
@@ -1876,6 +2036,7 @@ namespace ChaomiLauncher
                 p.BeginOutputReadLine();
                 p.BeginErrorReadLine();
                 Log("[已启动] PID " + p.Id);
+                ArmPostGameWarmup();
             }
             catch (Exception ex)
             {
@@ -1883,14 +2044,21 @@ namespace ChaomiLauncher
             }
         }
 
-        // 启动器分辨率档 → mandy 脚本 -Resolution 枚举(2160/1440/1080/720/540/480); 动态档返回空不强制。
+        // 分辨率档对应的移植层主机 Profile: 720/1080 走 Series S(输出 1080), 1440/2160 走 Series X(输出 1440/4K)。
+        private bool ResolvesSeriesS(string res)
+        {
+            return res == "720" || res == "1080";
+        }
+
+        // 启动器分辨率档 → mandy 脚本 -Resolution 枚举(2160/1440/1080/720/540/480)。
         private string MandyResolution()
         {
             switch (cfg.Res)
             {
                 case "720": return "720";
+                case "1080": return "1080";
                 case "1440": return "1440";
-                case "4k": return "2160";
+                case "2160": return "2160";
                 default: return "";
             }
         }
@@ -1899,7 +2067,7 @@ namespace ChaomiLauncher
         // 启动器不内置、不打包、不远程下载这些 DLL。路径对照 play-nvidia.ps1。
         private string MandyD3d12Root()
         {
-            return Path.Combine(cfg.MandyDir, "d3d12");
+            return Path.Combine(RuntimeDir(), "d3d12");
         }
 
         // NVIDIA DLSS 超分运行时(rel\nvngx_dlss.dll)。
@@ -1993,7 +2161,7 @@ namespace ChaomiLauncher
         private string DefaultMandyCacheDir()
         {
             string root = Path.GetPathRoot(cfg.GameDir);
-            if (string.IsNullOrEmpty(root)) root = Path.GetPathRoot(cfg.MandyDir);
+            if (string.IsNullOrEmpty(root)) root = Path.GetPathRoot(RuntimeDir());
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
                 return Path.Combine(DefaultMandyRoot(), "cache-2");
             return EnsureWritableRoot(Path.Combine(root, "leonida-cache"), "预热缓存");
@@ -2007,7 +2175,7 @@ namespace ChaomiLauncher
         private string CurrentFingerprint()
         {
             StringBuilder sb = new StringBuilder();
-            sb.Append("MandyDir=").AppendLine(cfg.MandyDir.Trim());
+            sb.Append("MandyDir=").AppendLine(RuntimeDir());
             string rt = MandyRuntimeExe();
             if (File.Exists(rt))
             {
@@ -2015,7 +2183,7 @@ namespace ChaomiLauncher
                 sb.Append("ExeSize=").AppendLine(fi.Length.ToString());
                 sb.Append("ExeTimeUtc=").AppendLine(fi.LastWriteTimeUtc.Ticks.ToString());
             }
-            string bw = Path.Combine(cfg.MandyDir, "d3d12", "target", "diag", "built-with.txt");
+            string bw = Path.Combine(RuntimeDir(), "d3d12", "target", "diag", "built-with.txt");
             sb.Append("BuiltWith=").AppendLine(File.Exists(bw) ? File.ReadAllText(bw).Trim() : "");
             return sb.ToString();
         }
@@ -2092,6 +2260,13 @@ namespace ChaomiLauncher
         // 编译段: 假定 cfg 已同步、路径已校验; 不触碰 UI 控件, 可在后台线程运行。
         private void RunMandyPreloadCore(bool forceRebuild)
         {
+            lock (warmGuard)
+            {
+                if (warmBusy) { Log("[预热] 已有预热任务在进行, 跳过本次。"); return; }
+                warmBusy = true;
+            }
+            try
+            {
             if (forceRebuild)
             {
                 ClearMandyWarmCache();
@@ -2116,9 +2291,16 @@ namespace ChaomiLauncher
                 return;
             }
 
-            // 第二段: 编译管线进 cache-2\pipelines
-            Log("=== 预热 2/2 · 编译管线(warm --used) ===");
-            int c2 = RunMandyTool(exe, new string[] { "warm", "--used" }, "管线");
+            // 第二段: 编译管线进 cache-2\pipelines。
+            // 默认 warm --used: 只编此前实际绘制到的 early 清单; PrecompileAll 时不带 --used,
+            // 编全部历史创建过的管线(首次很慢、占 GB 级; 未绘制到的只落驱动缓存, 不进管线库)。
+            string[] warmArgs = cfg.PrecompileAll
+                ? new string[] { "warm" }
+                : new string[] { "warm", "--used" };
+            Log(cfg.PrecompileAll
+                ? "=== 预热 2/2 · 编译管线(warm 全量, PrecompileAll) ==="
+                : "=== 预热 2/2 · 编译管线(warm --used) ===");
+            int c2 = RunMandyTool(exe, warmArgs, "管线");
             if (c2 != 0)
             {
                 Log("[警告] 管线编译未通过(退出码 " + c2 + "), 可再点一次预热重试。");
@@ -2132,6 +2314,117 @@ namespace ChaomiLauncher
             }
             catch { }
             Log("[预热完成] 着色器与管线缓存已就绪, 可开始游戏。");
+            }
+            finally { lock (warmGuard) { warmBusy = false; } }
+        }
+
+        // 本轮游戏进程(含平滑运动副本 leonida_sm)。
+        private static Process[] GameProcesses()
+        {
+            try
+            {
+                var a = Process.GetProcessesByName("leonida");
+                var b = Process.GetProcessesByName("leonida_sm");
+                var list = new List<Process>(a.Length + b.Length);
+                list.AddRange(a);
+                list.AddRange(b);
+                return list.ToArray();
+            }
+            catch { return new Process[0]; }
+        }
+
+        // 退出后补编: 把本轮新绘制到的管线 warm --used 规整进管线库, 下一轮启动直接命中, 不再现场编译。
+        // 不触碰 UI 控件; 可由监控线程与关窗兜底复用, 与手动预热/预编译通过 warmBusy 互斥。
+        private void RunPostGameWarmup()
+        {
+            if (!IsMandy) return;
+            lock (warmGuard)
+            {
+                if (warmBusy || postWarmDone || postWarmTried) return;
+                postWarmTried = true;
+                warmBusy = true;
+            }
+            try
+            {
+                string exe = MandyRuntimeExe();
+                Log("[预热闭环] 开始后台补编本轮用到的管线并入库存档…");
+                int code = RunMandyTool(exe, new string[] { "warm", "--used" }, "退出后管线补编");
+                if (code == 0)
+                {
+                    postWarmDone = true;
+                    Log("[预热闭环] 补编完成, 本轮管线已入库。");
+                }
+                else
+                {
+                    Log("[预热闭环] 补编退出码 " + code + ", 可下次预热重试。");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("[预热闭环] 补编失败: " + ex.Message);
+            }
+            finally
+            {
+                lock (warmGuard) { warmBusy = false; }
+            }
+        }
+
+        // 退出后补编闭环: 监控游戏进程退出, 本轮结束后把新绘制到的管线 warm --used 入库,
+        // 下一轮启动直接从库加载, 不再现场编译。仅补编已用到的管线, 不做全量编译, 不下载替换。
+        private void ArmPostGameWarmup()
+        {
+            if (postWarmArmed || !IsMandy) return;
+            postWarmArmed = true;
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    // 等游戏进程出现: 脚本要先加载库/查着色器才起 leonida(_sm).exe, 窗口放宽到 10 分钟。
+                    DateTime deadline = DateTime.Now.AddSeconds(600);
+                    bool appeared = false;
+                    while (DateTime.Now < deadline)
+                    {
+                        if (GameProcesses().Length > 0) { appeared = true; gameSeen = true; break; }
+                        Thread.Sleep(3000);
+                    }
+                    if (!appeared)
+                    {
+                        Log("[预热闭环] 10 分钟内未检测到游戏进程, 跳过退出后补编。");
+                        return;
+                    }
+
+                    int pid = 0;
+                    try { pid = GameProcesses().Select(p => p.Id).FirstOrDefault(); } catch { }
+                    Log("[预热闭环] 检测到游戏进程 PID=" + pid + ", 等待退出后补编…");
+
+                    // 等游戏进程全部退出, 再留 3s 让运行时把 early 清单/库写完。
+                    while (GameProcesses().Length > 0) Thread.Sleep(5000);
+                    Thread.Sleep(3000);
+
+                    // 不依赖 UI 线程 Invoke: 后台线程直接跑补编; 子进程独立, 启动器关闭不影响已启动部分。
+                    Thread wt = new Thread(delegate() { RunPostGameWarmup(); });
+                    wt.IsBackground = true;
+                    wt.Start();
+                }
+                catch (Exception ex)
+                {
+                    try { Log("[预热闭环] 监控异常: " + ex.Message); } catch { }
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // 关窗兜底: 本轮确实进过游戏、进程已退出、补编尚未跑时, 关窗前再起一次补编, 避免直接关窗丢闭环。
+        // 不阻塞关闭: 起后台线程, 子进程独立运行; 启动器退出后已启动的补编子进程仍会继续跑完。
+        private void PostGameWarmupFallback()
+        {
+            if (!IsMandy || !gameSeen) return;
+            if (GameProcesses().Length > 0) return;          // 游戏还在跑, 留给监控线程/下次
+            if (postWarmDone || postWarmTried || warmBusy) return;
+            Thread wt = new Thread(delegate() { RunPostGameWarmup(); });
+            wt.IsBackground = true;
+            wt.Start();
         }
 
         // 清缓存重预热: 仅 mandy(Leonida) 移植层支持; 先删旧着色器/管线缓存再两段重编, 存档保留。
@@ -2270,6 +2563,131 @@ namespace ChaomiLauncher
                 if (a[i] != b[i]) return a[i] > b[i];
             }
             return false;
+        }
+
+        // ---------------------------- 上游源码只读监听 ----------------------------
+        private sealed class UpCommit
+        {
+            public string Sha; public string Short; public string Date; public string Title;
+        }
+
+        // 读本地 mandy 源码 HEAD 的 40 位提交 sha(编译基线); 读不到返回空串。
+        private string ReadLocalMandyHeadSha()
+        {
+            try
+            {
+                string gitDir = Path.Combine(RuntimeDir(), ".git");
+                string head = File.ReadAllText(Path.Combine(gitDir, "HEAD")).Trim();
+                string sha = null;
+                if (head.StartsWith("ref:"))
+                {
+                    string rel = head.Substring(4).Trim();
+                    string refFile = Path.Combine(gitDir, rel.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(refFile)) sha = File.ReadAllText(refFile).Trim();
+                    else
+                    {
+                        string packed = Path.Combine(gitDir, "packed-refs");
+                        if (File.Exists(packed))
+                        {
+                            foreach (string line in File.ReadAllLines(packed))
+                            {
+                                if (line.EndsWith(" " + rel, StringComparison.Ordinal)) { sha = line.Split(' ')[0].Trim(); break; }
+                            }
+                        }
+                    }
+                }
+                else sha = head;
+                return (sha != null && sha.Length >= 40) ? sha.Substring(0, 40) : "";
+            }
+            catch { return ""; }
+        }
+
+        // 查询上游 main 最新提交并在界面展示; 只读取公开 API, 不下载/编译/替换。
+        // 以本地编译基线 HEAD 为准比对落后提交数; 网络失败静默标注状态, 不弹窗。
+        private void CheckUpstream(bool manual)
+        {
+            if (this.InvokeRequired) { try { this.Invoke((MethodInvoker)delegate { CheckUpstream(manual); }); } catch { } return; }
+            lblUpstream.Text = "正在查询上游最新提交…";
+            lblUpstream.ForeColor = Color.DimGray;
+
+            Thread t = new Thread(delegate()
+            {
+                List<UpCommit> commits = new List<UpCommit>();
+                string body = NetHelp.HttpGetBody(UpstreamCommitsApi);
+                if (!string.IsNullOrEmpty(body))
+                {
+                    MatchCollection shas = Regex.Matches(body, "\"sha\"\\s*:\\s*\"([0-9a-f]{40})\"");
+                    MatchCollection dates = Regex.Matches(body, "\"date\"\\s*:\\s*\"([^\"]+)\"");
+                    MatchCollection msgs = Regex.Matches(body, "\"message\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                    int n = Math.Min(shas.Count, Math.Min(dates.Count, msgs.Count));
+                    for (int i = 0; i < n; i++)
+                    {
+                        string sha = shas[i].Groups[1].Value;
+                        string msg = msgs[i].Groups[1].Value.Replace("\\n", " ").Replace("\\\"", "\"").Replace("\\\\", "\\");
+                        string title = msg.Split('\n')[0].Trim();
+                        if (title.Length > 120) title = title.Substring(0, 120) + "…";
+                        commits.Add(new UpCommit { Sha = sha, Short = sha.Substring(0, 9), Date = dates[i].Groups[1].Value, Title = title });
+                    }
+                }
+                string local = ReadLocalMandyHeadSha();
+
+                this.Invoke((MethodInvoker)delegate
+                {
+                    if (commits.Count == 0)
+                    {
+                        lblUpstream.Text = "上游状态未知(网络不可达或被限流, 稍后可点刷新)";
+                        lblUpstream.ForeColor = Color.DimGray;
+                        txtUpstreamNotes.Clear();
+                        if (manual) Log("[上游] 查询失败: 网络不可达或被限流。");
+                        return;
+                    }
+                    UpCommit latest = commits[0];
+                    int localIdx = -1;
+                    for (int i = 0; i < commits.Count; i++) { if (commits[i].Sha == local) { localIdx = i; break; } }
+                    List<UpCommit> fresh = new List<UpCommit>();
+                    if (localIdx < 0) fresh = commits;
+                    else for (int i = 0; i < localIdx; i++) fresh.Add(commits[i]);
+
+                    string date = latest.Date.Length >= 10 ? latest.Date.Substring(0, 10) : latest.Date;
+                    if (fresh.Count == 0)
+                    {
+                        lblUpstream.Text = "上游已是当前基线 · 最新 " + latest.Short + " (" + date + ")";
+                        lblUpstream.ForeColor = Color.SeaGreen;
+                        txtUpstreamNotes.Text = latest.Short + " " + latest.Title;
+                    }
+                    else
+                    {
+                        lblUpstream.Text = "上游有 " + fresh.Count + " 个新提交 · 最新 " + latest.Short + " (" + date + ") · 仅展示未更新";
+                        lblUpstream.ForeColor = Color.DarkOrange;
+                        StringBuilder sb = new StringBuilder();
+                        foreach (UpCommit c in fresh.Take(8)) sb.AppendLine(c.Short + " " + c.Title);
+                        txtUpstreamNotes.Text = sb.ToString().TrimEnd();
+                        Log("[上游] 发现 " + fresh.Count + " 个新提交, 最新 " + latest.Short + " (仅监听, 未下载/编译)。");
+                    }
+                    cfg.UpstreamSeenSha = latest.Sha;
+                    try { SaveConfig(); } catch { }
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // 上游监听: 启动 5 秒后首次查询, 之后每 30 分钟轮询一次; 仅只读, 不触发下载/编译。
+        private void StartUpstreamWatch()
+        {
+            try
+            {
+                upstreamTimer = new System.Windows.Forms.Timer();
+                upstreamTimer.Interval = 30 * 60 * 1000;
+                upstreamTimer.Tick += delegate { CheckUpstream(false); };
+                upstreamTimer.Start();
+
+                System.Windows.Forms.Timer first = new System.Windows.Forms.Timer();
+                first.Interval = 5000;
+                first.Tick += delegate { first.Stop(); first.Dispose(); CheckUpstream(false); };
+                first.Start();
+            }
+            catch { }
         }
 
         // 版本检查: 直连 GitHub 公开 Release API, 不依赖自建服务器; 网络失败静默跳过。
@@ -2568,7 +2986,7 @@ namespace ChaomiLauncher
         private void BuildUi()
         {
             Label tip = new Label();
-            tip.Text = "当前固定使用 mandy（Leonida Continued）源码自编译移植层; 运行时在本机源码目录编译, 不做下载替换。点「打开目录」查看源码位置。";
+            tip.Text = "当前固定使用 mandy（Leonida Continued）移植层; 运行时随启动器整包携带, 位于 exe 旁 mandy 目录, 无需本机源码树或编译环境。";
             tip.Location = new Point(12, 10);
             tip.Size = new Size(510, 30);
             this.Controls.Add(tip);

@@ -8,7 +8,7 @@ GTA6 Xbox 版 · VIctory 转译层的图形化启动器。单文件 WinForms 程
 
 - **目录选择与自动定位**：游戏目录（含 `game_scarlett_master.exe`）、移植层目录（含 `victory.exe`）均可浏览选择；移植层程序自动扫描目录下 `*.exe` 下拉切换。记忆目录失效时，启动器自动按包内特征文件（`game_scarlett_master.exe` + `gameos.xvd` / `MicrosoftGame.Config`）在各固定盘与用户下载目录限定深度扫描定位游戏目录；找不到再由用户手动浏览。数据目录留空默认移植层 `data`；**预热缓存留空优先复用本机已有 GTA6 缓存根 `E:\gta\shaders`，否则取游戏目录同盘的 `gta6-victory-cache`**，避免重复编译与占用系统盘，可手动改到其他盘。
 - **显卡识别与 DLSS 资格**：自动读取显卡型号。**仅 RTX 40 / 50 / 60 系及更新的 N 卡开放 DLSS**；其余显卡（AMD、Intel、RTX 20/30 系等）启动器自动把超分置 `off`、插帧后端强制 `fsr`（FSR3），界面同步锁定并给出提示。
-- **分辨率选择**：`720`（原生 1280×720，负载最低，低配首选）/ `1440`（2560×1440）/ `1080to1440`（1080p 上采样，8GB 推荐）/ `4k`。
+- **分辨率选择**：`720`（Series S，1280×720 内部，负载最低，低配首选）/ `1k`（1080p 原生，Series S 输出 1920×1080）/ `2k`（1440p 原生，Series X 输出 2560×1440）/ `4k`（2160p 原生，Series X 输出 3840×2160）。
 - **超分档位**：`off` / `performance`(0.5×) / `balanced`(0.58×) / `quality`(0.667×) / `ultraperformance`(0.333×) / `dlaa`。
 - **帧生成（插帧）**：可开关；后端 `auto`（DLSS FG 优先，回落 FSR3）/ `dlss` / `fsr`；倍数 **2× / 3×（上限 3×）**。
 - **运行准入（不满足直接拒绝启动）**：仅支持**台式机显卡**（笔记本 / 移动版 GPU 一律拒绝）；**显存 8GB 及以上**；**物理内存 32GB 及以上**。不满足时弹窗说明原因并退出启动，不拉起游戏。硬件检测区实时显示准入结论（达标绿色 / 不达标红色）。
@@ -85,14 +85,18 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ## 发布
 
 1. 更新 `Program.cs` 里的 `LauncherTag`（与 Release tag 一致，日期规范 `launcher-vYY.MMDD.xxx`，如 `launcher-v26.1201.001`；同日首个构建可省略序号段）。
-2. 跑 `build.ps1` 编译。
-3. 在仓库创建 Release，tag 用 `launcher-vYY.MMDD.xxx`，上传 `bin\ChaomiLauncher.exe`。
+2. 跑 `build.ps1` 编译启动器。
+3. 跑 `package-runtime.ps1` 把 Leonida 运行必需文件（`leonida.exe`、启动脚本、Agility SDK、光追跳过清单）复制到 `bin\mandy\`；不携带 cargo 中间产物、源码与未打包的 DLSS/Streamline SDK。
+4. 跑 `make-release-zip.ps1` 生成绿色整包 `bin\ChaomiLauncher-<tag>.zip`（内含 `ChaomiLauncher.exe` + `mandy\` 运行时，解压即玩，无需本机源码树或 Rust 工具链）。
+5. 在仓库创建 Release，tag 用 `launcher-vYY.MMDD.xxx`，上传该整包 zip。
 
 ## 文件
 
 - `Program.cs` — 启动器全部源码（WinForms 单文件）。
 - `build.ps1` — 调用系统 `csc.exe` 编译的脚本；嵌入 `chaomi.ico` 作为 exe 文件图标与窗口图标。
+- `package-runtime.ps1` — 从本机 mandy 源码树抽取运行必需文件，组装便携 `bin\mandy\` 目录。
+- `make-release-zip.ps1` — 把 exe 与 `mandy\` 打成发布用绿色整包 zip。
 - `chaomi.ico` — 多尺寸（16/32/48/256）启动器图标，编译时打入 exe。
 - `make-icon.ps1` — 从 `chaomi-src.png` 源大图重新生成 `chaomi.ico`（源大图不入库）。
-- `bin/` — 编译产物（已被 `.gitignore` 忽略）。
+- `bin/` — 编译产物与打包中间件（已被 `.gitignore` 忽略）。
 - `config.ini` — 运行后自动生成的本地配置（不入库）。
