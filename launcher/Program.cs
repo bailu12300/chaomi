@@ -658,7 +658,7 @@ namespace ChaomiLauncher
             Button bCache = BrowseButton(790, py);
             bCache.Click += delegate { BrowseCacheDir(); };
 
-            GroupBox gbAction = NewGroup("操作", 12, 354, 960, 222);
+            GroupBox gbAction = NewGroup("操作", 12, 354, 960, 184);
             pageStart.Controls.Add(gbAction);
             _parent = gbAction;
 
@@ -741,18 +741,18 @@ namespace ChaomiLauncher
             btnClearCache.Click += delegate { ClearMandyWarmCache(); };
             gbAction.Controls.Add(btnClearCache);
 
-            // 两段预编译可单独触发/观察: 着色器翻译(shaders) 与 管线编译(warm) 各一个入口。
+            // 两段预编译可单独触发/观察: 着色器翻译(shaders) 与 管线编译(warm) 各一个入口, 与一键全跑并排第一行。
             btnShadersOnly = new Button();
             btnShadersOnly.Text = "仅编译着色器";
-            btnShadersOnly.Location = new Point(16, 166);
-            btnShadersOnly.Size = new Size(180, 38);
+            btnShadersOnly.Location = new Point(360, 28);
+            btnShadersOnly.Size = new Size(140, 38);
             btnShadersOnly.Click += delegate { RunShadersOnly(); };
             gbAction.Controls.Add(btnShadersOnly);
 
             btnPipelinesOnly = new Button();
             btnPipelinesOnly.Text = "仅编译管线";
-            btnPipelinesOnly.Location = new Point(208, 166);
-            btnPipelinesOnly.Size = new Size(180, 38);
+            btnPipelinesOnly.Location = new Point(512, 28);
+            btnPipelinesOnly.Size = new Size(140, 38);
             btnPipelinesOnly.Click += delegate { RunPipelinesOnly(); };
             gbAction.Controls.Add(btnPipelinesOnly);
 
@@ -2811,7 +2811,7 @@ namespace ChaomiLauncher
 
         // 版本检查: 直连 GitHub 公开 Release API, 不依赖自建服务器; 网络失败静默跳过。
         // 只认 launcher-v 前缀的 tag, 避免把仓库里其他旧 Release 误判为启动器更新。
-        // 发现新版后内置下载: 先落到同目录 ChaomiLauncher.new.exe, 退出后由 update.cmd 覆盖当前 exe 并重启。
+        // 发现新版后内置下载: 先落到同目录 ChaomiLauncher.new.exe, 再由启动器自身 --apply-update 实例在程序内覆盖当前 exe 并重启, 不走外部批处理。
         private void CheckUpdate(bool manual)
         {
             lblVersion.Text = "检查更新中…";
@@ -2872,13 +2872,22 @@ namespace ChaomiLauncher
                         {
                             if (ok)
                             {
-                                WriteUpdateScript(dir);
-                                Log("[更新] 新版已下载, 即将退出并自动替换重启。");
+                                Log("[更新] 新版已下载, 即将在启动器内部完成覆盖并重启。");
                                 MessageBox.Show("新版 " + latest + " 已下载完成。" + Environment.NewLine +
-                                    "启动器将退出并自动替换为新版本后重启。", "更新",
+                                    "启动器将退出并在内部完成版本覆盖后重启。", "更新",
                                     MessageBoxButtons.OK, MessageBoxIcon.Information);
-                                try { Process.Start("cmd.exe", "/c \"" + Path.Combine(dir, "update.cmd") + "\""); }
-                                catch (Exception ex) { Log("[更新] 启动替换脚本失败: " + ex.Message); }
+                                // 拉起自身替换实例(--apply-update): 由其在程序内等待旧版退出、覆盖 exe 并重启;
+                                // 不生成、不调用外部 cmd/批处理脚本。
+                                try
+                                {
+                                    Process.Start(new ProcessStartInfo
+                                    {
+                                        FileName = Process.GetCurrentProcess().MainModule.FileName,
+                                        Arguments = "--apply-update",
+                                        UseShellExecute = true
+                                    });
+                                }
+                                catch (Exception ex) { Log("[更新] 拉起替换实例失败: " + ex.Message); }
                                 Application.Exit();
                             }
                             else
@@ -2919,29 +2928,6 @@ namespace ChaomiLauncher
             catch { return false; }
         }
 
-        // 写退出后替换脚本: 等待启动器进程退出, 用 .new.exe 覆盖当前 exe, 删除临时包并重启
-        private void WriteUpdateScript(string dir)
-        {
-            string cmd = Path.Combine(dir, "update.cmd");
-            string exe = Path.Combine(dir, "ChaomiLauncher.exe");
-            string neu = Path.Combine(dir, "ChaomiLauncher.new.exe");
-            string failLog = Path.Combine(dir, "update-failed.log");
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("@echo off");
-            sb.AppendLine(":waitloop");
-            sb.AppendLine("tasklist /FI \"IMAGENAME eq ChaomiLauncher.exe\" | findstr /I \"ChaomiLauncher.exe\" >nul");
-            sb.AppendLine("if not errorlevel 1 ( timeout /t 1 /nobreak >nul & goto waitloop )");
-            sb.AppendLine("copy /Y \"" + neu + "\" \"" + exe + "\"");
-            sb.AppendLine("if errorlevel 1 (");
-            sb.AppendLine("  echo replace failed, kept " + neu + " > \"" + failLog + "\"");
-            sb.AppendLine("  start \"\" \"" + exe + "\"");
-            sb.AppendLine("  exit /b 1");
-            sb.AppendLine(")");
-            sb.AppendLine("del \"" + neu + "\"");
-            sb.AppendLine("start \"\" \"" + exe + "\"");
-            sb.AppendLine("del \"%~f0\"");
-            File.WriteAllText(cmd, sb.ToString(), Encoding.Default);
-        }
     }
 
     // ---------------------------- XInput 互操作 ----------------------------
@@ -4060,13 +4046,94 @@ namespace ChaomiLauncher
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             // GitHub API 走 HTTPS/TLS1.2
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+
+            // --apply-update: 替换模式。由刚下载完新版的实例拉起, 在启动器进程内等待旧版退出、
+            // 覆盖 exe 并拉起新实例; 不生成、不调用外部批处理脚本, 完成后本实例退出, 不进主界面。
+            if (args != null && Array.IndexOf(args, "--apply-update") >= 0)
+            {
+                UpdateApplier.ApplyAndRelaunch();
+                return;
+            }
             Application.Run(new MainForm());
+        }
+    }
+
+    // 启动器内部自更新: 覆盖与交接全部在本程序内完成, 不写 cmd/批处理、不弹外部黑窗。
+    // 运行中的 exe 被系统自锁, 进程不能覆盖自身; 因此主实例先把自身复制为临时副本载体
+    // (ChaomiLauncher.updater.exe), 由这个不持有主 exe 文件锁的副本等待主实例退出后完成覆盖并重启。
+    internal static class UpdateApplier
+    {
+        private const string MainExeName = "ChaomiLauncher.exe";
+        private const string UpdaterName = "ChaomiLauncher.updater.exe";
+        private const string NewExeName = "ChaomiLauncher.new.exe";
+
+        public static void ApplyAndRelaunch()
+        {
+            try
+            {
+                string exe = Process.GetCurrentProcess().MainModule.FileName;
+                string dir = Path.GetDirectoryName(exe);
+                string mainExe = Path.Combine(dir, MainExeName);
+                string updater = Path.Combine(dir, UpdaterName);
+                string neu = Path.Combine(dir, NewExeName);
+                bool isUpdater = string.Equals(Path.GetFileName(exe), UpdaterName, StringComparison.OrdinalIgnoreCase);
+
+                if (!isUpdater)
+                {
+                    // 主实例: 无待替换包则直接返回; 否则生成副本载体并拉起它, 随后主实例退出。
+                    if (!File.Exists(neu)) return;
+                    File.Copy(exe, updater, true);
+                    Process.Start(new ProcessStartInfo(updater) { Arguments = "--apply-update", UseShellExecute = true });
+                    return;
+                }
+
+                // 副本载体: 不锁主 exe。无包则清掉自身副本后返回。
+                if (!File.Exists(neu))
+                {
+                    TryDeleteSelf(updater);
+                    return;
+                }
+
+                // 重试覆盖主 exe: 主实例退出、文件锁释放后 copy 随即成功; 占用则短暂重试(最多约 15 秒)。
+                bool ok = false;
+                Exception lastErr = null;
+                for (int i = 0; i < 30 && !ok; i++)
+                {
+                    try
+                    {
+                        File.Copy(neu, mainExe, true);
+                        ok = File.Exists(mainExe) && new FileInfo(mainExe).Length > 10000;
+                        if (ok) File.Delete(neu);
+                    }
+                    catch (Exception ex)
+                    {
+                        lastErr = ex;
+                        Thread.Sleep(500);
+                    }
+                }
+                if (!ok && lastErr != null)
+                {
+                    File.WriteAllText(Path.Combine(dir, "update-failed.log"),
+                        "replace failed: " + lastErr.Message, Encoding.UTF8);
+                }
+
+                // 拉起主实例: 成功即新版, 失败回退当前磁盘版本; 随后清理副本载体自身。
+                try { Process.Start(new ProcessStartInfo(mainExe) { UseShellExecute = true }); } catch { }
+                TryDeleteSelf(updater);
+            }
+            catch { }
+        }
+
+        // 运行中的 exe 通常可被标记删除(进程退出后释放); 失败则留待下次覆盖, 不阻断更新。
+        private static void TryDeleteSelf(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
     }
 }
