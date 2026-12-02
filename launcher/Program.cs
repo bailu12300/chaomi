@@ -172,7 +172,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v26.1202.011";
+        public const string LauncherTag = "launcher-v26.1202.012";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 启动器日志: 单文件达 500MB 即滚动轮转, 保留 5 份归档; 内容完整落盘不截断、不上传。
@@ -1378,6 +1378,10 @@ namespace ChaomiLauncher
                 // 纹理占比: 按界面档位下发移植层(60/70/80, 移植层 clamp 50-97); 默认 90 对 8GB 卡偏激进,
                 // 容易占满显存触发 card has no room 与卡顿, 低配走界面保守档。
                 existing["LEONIDA_TEXTURE_ROOM_PERCENT"] = LauncherConfig.NormalizeTextureRoom(cfg.TextureRoom).ToString();
+                // 管线 book 常开: 把进游戏创建过的管线记进 known-*.bin, 供后续 warm 预编。
+                // 上游脚本仅在非 -NoPrecompile 时写该开关, 而启动器传了 -NoPrecompile 编排预热,
+                // 导致 book 一直没开、known 清单为空、warm 读到 0 pipelines known 无管线可编; 这里兜底常开。
+                existing["LEONIDA_PIPELINE_BOOK"] = "1";
                 var sb = new StringBuilder();
                 foreach (var kv in existing) sb.AppendLine(kv.Key + "=" + kv.Value);
                 File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
@@ -1536,7 +1540,7 @@ namespace ChaomiLauncher
             try
             {
                 string cacheDir = cfg.CacheDir.Length > 0 ? cfg.CacheDir : DefaultCacheDir();
-                string pipeDir = Path.Combine(cacheDir, "shaders", "pipelines");
+                string pipeDir = Path.Combine(cacheDir, "pipelines");
                 string lib = Path.Combine(pipeDir, "host-pipelines.bin");
                 if (File.Exists(lib) && new FileInfo(lib).Length > 0) return true;
                 string done = Path.Combine(pipeDir, "warm-done.txt");
@@ -2057,6 +2061,14 @@ namespace ChaomiLauncher
                 psi.UseShellExecute = false;
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
+                // 与预热/warm 段对齐: 进游戏进程也用同一缓存根/数据根/游戏目录, 否则运行时把管线库和
+                // book 记进默认目录, warm 在启动器指定的缓存根读不到, 闭环断裂。
+                psi.EnvironmentVariables["LEONIDA_GAME_DIR"] = cfg.GameDir;
+                psi.EnvironmentVariables["LEONIDA_CACHE_DIR"] = MandyCacheRoot();
+                psi.EnvironmentVariables["LEONIDA_DATA_DIR"] = Path.Combine(MandyDataDir(), "data");
+                // 管线 book 记录常开(known.rs 读进程环境变量): 把进游戏创建过的管线记进 known-*.bin,
+                // 供退出后/下次 warm 预编。脚本内部仅在非 -NoPrecompile 时写该开关, 启动器传了 -NoPrecompile, 这里兜底。
+                psi.EnvironmentVariables["LEONIDA_PIPELINE_BOOK"] = "1";
 
                 Process p = new Process();
                 p.StartInfo = psi;
