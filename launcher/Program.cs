@@ -172,7 +172,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v26.1202.010";
+        public const string LauncherTag = "launcher-v26.1202.011";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 启动器日志: 单文件达 500MB 即滚动轮转, 保留 5 份归档; 内容完整落盘不截断、不上传。
