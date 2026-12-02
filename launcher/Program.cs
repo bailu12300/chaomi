@@ -49,9 +49,9 @@ namespace ChaomiLauncher
         // 光线追踪: off=关闭 / software=软件结构构建(-RayTracing, LEONIDA_BVH_BUILDER) / hwrt=DXR1.1 硬件光追 trial(-HardwareRT, LEONIDA_HW_RT)。
         // 光追与帧生成互斥: 脚本侧检测到 BVH/HW_RT 且开了插帧时会移除帧生成。
         public string RayTracing = "off";
-        // PrecompileAll: 管线预热编全部历史创建过的管线(warm 不带 --used); 默认只编此前实际绘制到的 early 清单(warm --used)。
-        // 全量首次很慢、占 GB 级磁盘, 8GB 卡慎开; 从未绘制到的管线不进管线库, 仅落驱动缓存。
-        public bool PrecompileAll = false;
+        // PrecompileAll: 管线预热编全部历史创建过的管线(warm 不带 --used); 不勾则只编此前实际绘制到的 early 清单(warm --used, 快速档)。
+        // 默认全量覆盖已知管线(不只用过的那一小部分); 全量首次很慢、占 GB 级磁盘, 从未绘制到的管线不进管线库, 仅落驱动缓存。
+        public bool PrecompileAll = true;
         public int TextureRoom = 60;
         public bool Preload = false;
         // 游戏内面板: ShowPanel=启动即显示 F3 统计面板(LEONIDA_PANEL); ShowFpsLine=顶部 FPS 行(LEONIDA_FPS_LINE)。
@@ -172,7 +172,7 @@ namespace ChaomiLauncher
     public class MainForm : Form
     {
         // 本地版本标签(与 GitHub Release tag 一致); 版本检查直连 GitHub 公开 API, 无自建服务器
-        public const string LauncherTag = "launcher-v26.1202.009";
+        public const string LauncherTag = "launcher-v26.1202.010";
         private const string RepoLatestApi = "https://api.github.com/repos/bailu12300/chaomi/releases/latest";
         private const string RepoReleasePage = "https://github.com/bailu12300/chaomi/releases";
         // 启动器日志: 单文件达 500MB 即滚动轮转, 保留 5 份归档; 内容完整落盘不截断、不上传。
@@ -215,7 +215,7 @@ namespace ChaomiLauncher
         private bool uiLoading;
         private Label lblGpu, lblHags, lblFgNote, lblKeyHint;
         private TextBox txtLog;
-        private Button btnLaunch, btnPreload, btnOpenLogs, btnClearWarm;
+        private Button btnLaunch, btnPreload, btnOpenLogs, btnClearWarm, btnShadersOnly, btnPipelinesOnly;
         // 预热忙闲标志: 避免启动前预热/手动预热/退出后补编重叠; postWarmArmed 防止一次会话重复挂监控。
         private bool warmBusy;
         private bool postWarmArmed;
@@ -658,12 +658,12 @@ namespace ChaomiLauncher
             Button bCache = BrowseButton(790, py);
             bCache.Click += delegate { BrowseCacheDir(); };
 
-            GroupBox gbAction = NewGroup("操作", 12, 354, 960, 184);
+            GroupBox gbAction = NewGroup("操作", 12, 354, 960, 222);
             pageStart.Controls.Add(gbAction);
             _parent = gbAction;
 
             btnPreload = new Button();
-            btnPreload.Text = "预热(着色器+管线)";
+            btnPreload.Text = "预编译(着色器+管线)";
             btnPreload.Location = new Point(16, 28);
             btnPreload.Size = new Size(160, 38);
             btnPreload.Click += delegate { RunPreload(); };
@@ -741,6 +741,21 @@ namespace ChaomiLauncher
             btnClearCache.Click += delegate { ClearMandyWarmCache(); };
             gbAction.Controls.Add(btnClearCache);
 
+            // 两段预编译可单独触发/观察: 着色器翻译(shaders) 与 管线编译(warm) 各一个入口。
+            btnShadersOnly = new Button();
+            btnShadersOnly.Text = "仅编译着色器";
+            btnShadersOnly.Location = new Point(16, 166);
+            btnShadersOnly.Size = new Size(180, 38);
+            btnShadersOnly.Click += delegate { RunShadersOnly(); };
+            gbAction.Controls.Add(btnShadersOnly);
+
+            btnPipelinesOnly = new Button();
+            btnPipelinesOnly.Text = "仅编译管线";
+            btnPipelinesOnly.Location = new Point(208, 166);
+            btnPipelinesOnly.Size = new Size(180, 38);
+            btnPipelinesOnly.Click += delegate { RunPipelinesOnly(); };
+            gbAction.Controls.Add(btnPipelinesOnly);
+
             // ===== 页签: 画质 =====
             TabPage pageQuality = new TabPage("画质");
             tabs.TabPages.Add(pageQuality);
@@ -814,7 +829,7 @@ namespace ChaomiLauncher
             qy += 38;
 
             chkPrecompileAll = new CheckBox();
-            chkPrecompileAll.Text = "全量编译管线(PrecompileAll: 编全部历史管线; 首次很慢且占 GB 级, 默认只编已用到的)";
+            chkPrecompileAll.Text = "全量编译管线(编全部已知历史管线, 覆盖不只已用到的; 首次很慢且占 GB 级。默认勾选; 不勾则只编已用到的管线, 快速档)";
             chkPrecompileAll.Location = new Point(172, qy);
             chkPrecompileAll.Width = 600;
             gbQ.Controls.Add(chkPrecompileAll);
@@ -1088,12 +1103,12 @@ namespace ChaomiLauncher
                 string warmDir = MandyCacheRoot();
                 if (!MandyWarmStale())
                 {
-                    lblCache.Text = "预热缓存: ✓ 着色器/管线已就绪 · 目录 " + warmDir;
+                    lblCache.Text = "预编译缓存: ✓ 着色器/管线已就绪 · 目录 " + warmDir;
                     lblCache.ForeColor = Color.DarkGreen;
                 }
                 else
                 {
-                    lblCache.Text = "预热缓存: ✗ 未就绪或层已变更 · 目录 " + warmDir + "(首次/换层后先预热)";
+                    lblCache.Text = "预编译缓存: ✗ 未就绪或层已变更 · 目录 " + warmDir + "(首次/换层后先预编译)";
                     lblCache.ForeColor = Color.DarkOrange;
                 }
             }
@@ -1870,11 +1885,26 @@ namespace ChaomiLauncher
                 if (MandyWarmStale())
                 {
                     DialogResult dr = MessageBox.Show(
-                        "着色器/管线预热缓存未就绪(首次启动或更换移植层后需先预热)。\n" +
-                        "建议先点「预热(着色器+管线)」完成编译再进游戏, 否则进游戏会边玩边编译、帧率很低。\n\n" +
-                        "是否仍要直接进入游戏?",
-                        "预热未完成", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
-                    if (dr != DialogResult.OK) { Log("[已取消] 请先完成预热再开始游戏。"); return; }
+                        "着色器/管线预编译缓存未就绪(首次启动或更换移植层后需先编译)。\n" +
+                        "建议先在后台完成着色器 + 管线预编译再进游戏; 直接进入会边玩边编译、开头帧率很低。\n\n" +
+                        "是 = 先预编译, 完成后自动进入游戏; 否 = 不预编译, 直接进入游戏。",
+                        "预编译未完成", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                    if (dr == DialogResult.Yes)
+                    {
+                        // 后台跑两段预编译, 完成后回到 UI 线程拉起游戏; 预热期间开始按钮置灰。
+                        SetWarmBusy(true);
+                        Thread t = new Thread(delegate()
+                        {
+                            try { RunMandyPreloadCore(false); }
+                            catch (Exception ex) { Log("[启动前预编译失败] " + ex.Message); }
+                            try { this.Invoke((MethodInvoker)delegate { SetWarmBusy(false); RefreshCacheLabel(); StartMandy(); }); }
+                            catch { }
+                        });
+                        t.IsBackground = true;
+                        t.Start();
+                        return;
+                    }
+                    Log("[提示] 未预编译即直接进入游戏, 开头可能边玩边编译、帧率很低。");
                 }
                 StartMandy();
                 return;
@@ -2254,7 +2284,10 @@ namespace ChaomiLauncher
             SaveConfig();
             RetainLogs();
             if (!ValidatePaths()) return;
-            RunMandyPreloadCore(forceRebuild);
+            // 后台跑两段预编译, 避免长编译冻结 UI; 忙闲/按钮置灰由 RunMandyPreloadCore 内 SetWarmBusy 联动。
+            Thread t = new Thread(delegate() { RunMandyPreloadCore(forceRebuild); });
+            t.IsBackground = true;
+            t.Start();
         }
 
         // 编译段: 假定 cfg 已同步、路径已校验; 不触碰 UI 控件, 可在后台线程运行。
@@ -2265,6 +2298,7 @@ namespace ChaomiLauncher
                 if (warmBusy) { Log("[预热] 已有预热任务在进行, 跳过本次。"); return; }
                 warmBusy = true;
             }
+            SetWarmBusy(true);
             try
             {
             if (forceRebuild)
@@ -2278,13 +2312,8 @@ namespace ChaomiLauncher
                 return;
             }
 
-            string exe = MandyRuntimeExe();
-
-            // 第一段: 翻译着色器进 cache-2\shaders
-            Log("=== 预热 1/2 · 翻译着色器(shaders) ===");
-            string archive = Path.Combine(cfg.GameDir, "shaders.rpf");
-            string from = File.Exists(archive) ? archive : cfg.GameDir;
-            int c1 = RunMandyTool(exe, new string[] { "shaders", from }, "着色器");
+            // 第一段: 翻译着色器进 cache-2\shaders(与管线编译拆成两个独立阶段, 可分别观察/重试)。
+            int c1 = RunShadersStage();
             if (c1 != 0)
             {
                 Log("[中止] 着色器翻译未通过(退出码 " + c1 + "), 未进入管线编译。");
@@ -2292,15 +2321,7 @@ namespace ChaomiLauncher
             }
 
             // 第二段: 编译管线进 cache-2\pipelines。
-            // 默认 warm --used: 只编此前实际绘制到的 early 清单; PrecompileAll 时不带 --used,
-            // 编全部历史创建过的管线(首次很慢、占 GB 级; 未绘制到的只落驱动缓存, 不进管线库)。
-            string[] warmArgs = cfg.PrecompileAll
-                ? new string[] { "warm" }
-                : new string[] { "warm", "--used" };
-            Log(cfg.PrecompileAll
-                ? "=== 预热 2/2 · 编译管线(warm 全量, PrecompileAll) ==="
-                : "=== 预热 2/2 · 编译管线(warm --used) ===");
-            int c2 = RunMandyTool(exe, warmArgs, "管线");
+            int c2 = RunPipelinesStage();
             if (c2 != 0)
             {
                 Log("[警告] 管线编译未通过(退出码 " + c2 + "), 可再点一次预热重试。");
@@ -2315,7 +2336,105 @@ namespace ChaomiLauncher
             catch { }
             Log("[预热完成] 着色器与管线缓存已就绪, 可开始游戏。");
             }
-            finally { lock (warmGuard) { warmBusy = false; } }
+            finally
+            {
+                lock (warmGuard) { warmBusy = false; }
+                SetWarmBusy(false);
+            }
+        }
+
+        // 着色器阶段: 把游戏 shader archive 全部翻译成移植层缓存(落 cache-2\shaders); 换翻译器/层代码要重翻。
+        private int RunShadersStage()
+        {
+            string exe = MandyRuntimeExe();
+            Log("=== 预编译 1/2 · 翻译着色器(shaders) ===");
+            string archive = Path.Combine(cfg.GameDir, "shaders.rpf");
+            string from = File.Exists(archive) ? archive : cfg.GameDir;
+            return RunMandyTool(exe, new string[] { "shaders", from }, "着色器");
+        }
+
+        // 管线阶段: 把已知管线在独立进程编译成驱动可用的 PSO(落 cache-2\pipelines + 驱动 DXCache)。
+        // PrecompileAll(默认): warm 不带 --used, 编全部历史创建过的已知管线; 不勾: warm --used, 只编此前画到过的(快速档)。
+        private int RunPipelinesStage()
+        {
+            string exe = MandyRuntimeExe();
+            string[] warmArgs = cfg.PrecompileAll
+                ? new string[] { "warm" }
+                : new string[] { "warm", "--used" };
+            Log(cfg.PrecompileAll
+                ? "=== 预编译 2/2 · 编译管线(warm 全量, 覆盖全部已知管线) ==="
+                : "=== 预编译 2/2 · 编译管线(warm --used, 仅已用到) ===");
+            return RunMandyTool(exe, warmArgs, "管线");
+        }
+
+        // 预热忙闲联动 UI: 编译期间置灰开始/预热按钮, 状态行显示进度; 空闲恢复。可跨线程调用。
+        private void SetWarmBusy(bool busy)
+        {
+            Action apply = delegate
+            {
+                if (btnLaunch != null) btnLaunch.Enabled = !busy;
+                if (btnPreload != null) btnPreload.Enabled = !busy;
+                if (btnShadersOnly != null) btnShadersOnly.Enabled = !busy;
+                if (btnPipelinesOnly != null) btnPipelinesOnly.Enabled = !busy;
+                if (busy && lblCache != null)
+                {
+                    lblCache.Text = "预编译中: 着色器 → 管线, 请勿关闭启动器…";
+                    lblCache.ForeColor = Color.DarkOrange;
+                }
+                else
+                {
+                    RefreshCacheLabel();
+                }
+            };
+            try
+            {
+                if (this.InvokeRequired) this.Invoke(apply); else apply();
+            }
+            catch { }
+        }
+
+        // 单独触发着色器阶段(翻译 shaders); 单阶段不写就绪 marker, 不代表两段都就绪。
+        private void RunShadersOnly()
+        {
+            if (!IsMandy) { MessageBox.Show("「仅编译着色器」仅 mandy(Leonida) 源码移植层可用。", "提示"); return; }
+            SaveConfig();
+            RetainLogs();
+            if (!ValidatePaths()) return;
+            Thread t = new Thread(delegate()
+            {
+                lock (warmGuard)
+                {
+                    if (warmBusy) { Log("[预编译] 已有任务在进行, 跳过本次。"); return; }
+                    warmBusy = true;
+                }
+                SetWarmBusy(true);
+                try { RunShadersStage(); }
+                finally { lock (warmGuard) { warmBusy = false; } SetWarmBusy(false); }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // 单独触发管线阶段(warm); 覆盖范围随画质页"全量编译管线"开关。
+        private void RunPipelinesOnly()
+        {
+            if (!IsMandy) { MessageBox.Show("「仅编译管线」仅 mandy(Leonida) 源码移植层可用。", "提示"); return; }
+            SaveConfig();
+            RetainLogs();
+            if (!ValidatePaths()) return;
+            Thread t = new Thread(delegate()
+            {
+                lock (warmGuard)
+                {
+                    if (warmBusy) { Log("[预编译] 已有任务在进行, 跳过本次。"); return; }
+                    warmBusy = true;
+                }
+                SetWarmBusy(true);
+                try { RunPipelinesStage(); }
+                finally { lock (warmGuard) { warmBusy = false; } SetWarmBusy(false); }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         // 本轮游戏进程(含平滑运动副本 leonida_sm)。
